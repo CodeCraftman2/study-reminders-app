@@ -1,11 +1,11 @@
 // Progress dashboard: half-circle gauge, stat tiles, today's checklist, calendar, exam countdown, subject & phase bars.
 import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Animated, PanResponder, AccessibilityInfo, AppState } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Glass } from './Glass';
 import { Icon, slotIconName } from './Icons';
 import { withFonts } from './theme';
-import { progressStats, itemKey, isExam, nice, cleanText } from './parse';
+import { progressStats, itemKey, isExam, nice, cleanText, iso } from './parse';
 
 const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
 const pct = x => `${Math.round(x * 100)}`;
@@ -69,7 +69,114 @@ const Head = ({ icon, title, s, c, right }) => (
   </View>
 );
 
-export default function Dashboard({ plan, done, onToggle, today, c, check }) {
+// Exam rows are calendar milestones, never unfinished study sessions.
+function summary(plan, done, today) {
+  const work = [], exams = [];
+  for (const it of plan.items) {
+    const exam = it.activity ? it.activity === 'exam' : isExam(it.text);
+    if (!exam) { work.push(it); continue; }
+    if (it.date < today) continue;
+    const name = cleanText(it.topic || it.text).replace(/^EXAM\s*[:–-]?\s*/i, '') || 'Exam';
+    const days = Math.round((Date.parse(it.date + 'T00:00Z') - Date.parse(today + 'T00:00Z')) / 86400000);
+    exams.push({ key: itemKey(it), name, date: it.date, time: it.time || '', days });
+  }
+  exams.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+  const finished = work.filter(it => done[itemKey(it)]).length;
+  const daily = work.filter(it => it.date === today);
+  return { exams, finished, total: work.length, todayTotal: daily.length,
+    todayDone: daily.filter(it => done[itemKey(it)]).length };
+}
+
+function Overview({ data, c, s }) {
+  const [page, setPage] = useState(0);
+  const [index, setIndex] = useState(0);
+  const { exams, finished, total, todayDone, todayTotal } = data;
+  const pos = Math.min(index, Math.max(0, exams.length - 1));
+  const e = exams[pos];
+  const move = step => setIndex((pos + step + exams.length) % exams.length);
+  const fade = React.useRef(new Animated.Value(1)).current;
+  const reduced = React.useRef(true);
+  React.useEffect(() => {
+    let active = true;
+    const update = on => { if (active) reduced.current = on; };
+    AccessibilityInfo.isReduceMotionEnabled().then(update).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', update);
+    return () => { active = false; sub.remove(); };
+  }, []);
+  React.useEffect(() => {
+    if (reduced.current) { fade.setValue(1); return; }
+    fade.setValue(0);
+    const animation = Animated.timing(fade, { toValue: 1, duration: 190, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [page, pos, fade]);
+  const swipe = PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 16 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
+    onPanResponderRelease: (_, g) => {
+      if (Math.abs(g.dx) < 42) return;
+      if (page && exams.length > 1) move(g.dx < 0 ? 1 : -1);
+      else setPage(g.dx < 0 ? 1 : 0);
+    },
+  });
+  return <Glass style={s.card} radius={28}>
+    <View style={s.switcher} accessibilityRole="tablist">
+      {['Progress', 'Countdown'].map((label, i) =>
+        <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: page === i }}
+          onPress={() => setPage(i)} style={[s.segment, page === i && { backgroundColor: c.accent }]}>
+          <Text style={[s.segmentText, { color: page === i ? c.onAccent : c.ink }]}>{label}</Text>
+        </Pressable>)}
+    </View>
+    <Animated.View {...swipe.panHandlers} style={{ opacity: fade, transform: [{ perspective: 800 },
+      { rotateX: fade.interpolate({ inputRange: [0, 1], outputRange: ['-8deg', '0deg'] }) }] }}>
+      {!page ? <View style={s.overview}>
+        <Text style={s.eyebrow}>Study tasks · full plan</Text>
+        {total ? <Gauge value={finished / total} c={c} s={s} width={210} /> : null}
+        <Text style={s.heroSub}>{total ? finished + ' of ' + total + ' complete' : 'No study tasks in this plan'}</Text>
+        <View style={s.daily}>
+          <Text style={s.h2}>Today</Text><Text style={s.examName}>{todayTotal ? todayDone + ' / ' + todayTotal : 'No study tasks'}</Text>
+        </View>
+        {todayTotal > 0 && <View style={s.dailyTrack} accessibilityRole="progressbar"
+          accessibilityLabel="Study tasks completed today" accessibilityValue={{ min: 0, max: todayTotal, now: todayDone }}>
+          <View style={[s.fill, { width: (100 * todayDone / todayTotal) + '%' }]} />
+        </View>}
+        {e && <Pressable onPress={() => setPage(1)} accessibilityRole="button" style={s.shortcut}>
+          <Icon name="exam" size={18} color={c.accent} />
+          <Text numberOfLines={2} style={s.h2}>{exams[0].name}</Text>
+          <Text style={s.examName}>{exams[0].days ? exams[0].days + 'd  ›' : 'Today  ›'}</Text>
+        </Pressable>}
+      </View> : e ? <View style={s.overview} accessibilityLiveRegion="polite">
+        <Text style={s.eyebrow}>Exam {pos + 1} of {exams.length}</Text>
+        <Text style={[s.gaugeNum, { color: c.accent }]}>{e.days || 'Today'}</Text>
+        {e.days > 0 && <Text style={s.muted}>{e.days === 1 ? 'day left' : 'days left'}</Text>}
+        <Text style={s.focusTitle}>{e.name}</Text>
+        <Text style={s.heroSub}>{nice(e.date)} · {e.date.slice(0,4)}{e.time ? ' · ' + e.time : ''}</Text>
+        {exams.length > 1 && <View style={s.daily}>
+          {[-1, 1].map(step => <Pressable key={step} onPress={() => move(step)} accessibilityRole="button"
+            style={[s.segment, { backgroundColor: c.chip }]}>
+            <Text style={s.segmentText}>{step < 0 ? '‹ Previous' : 'Next ›'}</Text>
+          </Pressable>)}
+        </View>}
+      </View> : <Text style={[s.heroSub, { paddingVertical: 32 }]}>No upcoming exams in this plan.</Text>}
+    </Animated.View>
+  </Glass>;
+}
+
+export default function Dashboard({ plan, done, onToggle, today: initialDate, c, check }) {
+  const [today, setToday] = useState(initialDate);
+  React.useEffect(() => {
+    let timer;
+    const refresh = () => {
+      clearTimeout(timer);
+      const now = new Date(), next = new Date(now);
+      next.setHours(24, 0, 0, 50);
+      setToday(iso(now));
+      timer = setTimeout(refresh, next - now);
+    };
+    refresh();
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    return () => { clearTimeout(timer); sub.remove(); };
+  }, [initialDate]);
+  const data = useMemo(() => summary(plan, done, today), [plan, done, today]);
   const s = useMemo(() => makeStyles(c), [c]);
   const st = useMemo(() => progressStats(plan, done, today), [plan, done, today]);
   const [sel, setSel] = useState(today);
@@ -92,21 +199,13 @@ export default function Dashboard({ plan, done, onToggle, today, c, check }) {
   }, [st.days]);
 
   const selDay = st.days.find(d => d.date === sel);
-  const behind = st.overdue.length;
-  const todayDone = st.today ? st.today.done : 0, todayTotal = st.today ? st.today.total : 0;
+  const overdue = st.overdue.filter(it => it.activity ? it.activity !== 'exam' : !isExam(it.text));
+  const behind = overdue.length;
+  const { todayDone, todayTotal } = data;
 
   return (
     <View>
-      {/* Hero */}
-      <Glass style={[s.card, s.hero]} radius={28}>
-        <Text style={s.eyebrow}>Overall progress</Text>
-        <Gauge value={st.pct} c={c} s={s} />
-        <Text style={s.heroSub}>{st.done} of {st.total} tasks done · {st.dueSoFar} due so far</Text>
-        <View style={[s.chip, { marginTop: 12 }]}>
-          <Icon name={behind ? 'warn' : 'ok'} size={14} color={behind ? c.bad : c.good} />
-          <Text style={[s.chipText, { color: behind ? c.bad : c.good }]}>{behind ? `${behind} task${behind > 1 ? 's' : ''} behind` : 'On track'}</Text>
-        </View>
-      </Glass>
+      <Overview data={data} c={c} s={s} />
 
       {check}
 
@@ -126,7 +225,7 @@ export default function Dashboard({ plan, done, onToggle, today, c, check }) {
         {behind > 0 && (
           <>
             <Text style={[s.eyebrow, { marginTop: 14 }]}>Catch up</Text>
-            {st.overdue.slice(0, 5).map(it => (
+            {overdue.slice(0, 5).map(it => (
               <View key={it.id}><Text style={s.overdueDate}>{nice(it.date)}</Text><TaskRow it={it} plan={plan} done={done} onToggle={onToggle} c={c} s={s} /></View>
             ))}
             {behind > 5 && <Text style={s.muted}>and {behind - 5} more in the calendar below</Text>}
@@ -170,26 +269,6 @@ export default function Dashboard({ plan, done, onToggle, today, c, check }) {
         )}
       </Glass>
 
-      {/* Exams */}
-      {st.exams.length > 0 && (
-        <Glass style={s.card}>
-          <Head icon="exam" title="Exam countdown" s={s} c={c} />
-          {st.exams.map(e => (
-            <View key={e.date + e.subject} style={s.exam}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.examName}>{e.subject}</Text>
-                <Text style={s.muted}>{nice(e.date)}{e.prep != null ? ` · prep ${pct(e.prep)}%` : ''}</Text>
-                {e.prep != null && <View style={[s.track, { marginTop: 8 }]}><View style={[s.fill, { width: `${e.prep * 100}%` }]} /></View>}
-              </View>
-              <View style={s.countBox}>
-                <Text style={s.countN}>{e.daysLeft}</Text>
-                <Text style={s.countL}>{e.daysLeft === 0 ? 'today' : e.daysLeft === 1 ? 'day' : 'days'}</Text>
-              </View>
-            </View>
-          ))}
-        </Glass>
-      )}
-
       {st.subjects.length > 0 && (
         <Glass style={s.card}>
           <Head icon="subjects" title="By subject" s={s} c={c} />
@@ -218,7 +297,14 @@ const Swatch = ({ s, color, label }) => (
 
 const makeStyles = c => StyleSheet.create(withFonts({
   card: { padding: 18, marginBottom: 12 },
-  hero: { alignItems: 'center', paddingTop: 20, paddingBottom: 20 },
+  switcher: { flexDirection: 'row', backgroundColor: c.chip, padding: 4, borderRadius: 20, marginBottom: 16 },
+  segment: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 16, paddingHorizontal: 4 },
+  segmentText: { fontSize: 14, fontWeight: '600', color: c.ink },
+  daily: { flexDirection: 'row', alignItems: 'center', marginTop: 18, alignSelf: 'stretch', gap: 8 },
+  dailyTrack: { height: 8, borderRadius: 5, backgroundColor: c.track, overflow: 'hidden', marginTop: 10, alignSelf: 'stretch' },
+  shortcut: { flexDirection: 'row', gap: 10, backgroundColor: c.exam, borderRadius: 16, padding: 14, marginTop: 18, alignItems: 'center', alignSelf: 'stretch' },
+  focusTitle: { color: c.ink, fontSize: 22, textAlign: 'center', fontWeight: '600', marginTop: 12 },
+  overview: { alignItems: 'center', paddingTop: 4, paddingBottom: 4 },
   eyebrow: { color: c.mute, fontSize: 12, fontWeight: '500', letterSpacing: 0.4, textTransform: 'uppercase', marginBottom: 10, alignSelf: 'flex-start' },
   gaugeNum: { color: c.ink, fontSize: 64, fontWeight: '300', letterSpacing: -2.5, lineHeight: 68, fontVariant: ['tabular-nums'] },
   gaugeUnit: { color: c.mute, fontSize: 22, fontWeight: '300', marginTop: 8, marginLeft: 2 },

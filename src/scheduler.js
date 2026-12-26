@@ -48,10 +48,11 @@ export async function ensurePermission() {
 
 const toDate = when => { const [d, t] = when.split('T'); const [y, mo, da] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return new Date(y, mo - 1, da, h, mi); };
 
+const signature = (ev, date) => `${date.getTime()}|${ev.title}|${ev.body}`;
 async function scheduleOne(ev, date) {
   await Notifications.scheduleNotificationAsync({
     identifier: ev.id,
-    content: { title: ev.title, body: ev.body, sound: 'default', priority: Notifications.AndroidNotificationPriority.MAX, data: { id: ev.id } },
+    content: { title: ev.title, body: ev.body, sound: 'default', priority: Notifications.AndroidNotificationPriority.MAX, data: { id: ev.id, sig: signature(ev, date) } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, ...triggerChannel() },
   });
 }
@@ -62,22 +63,49 @@ export async function applySchedule(events, source, done = {}) {
   return topUp(done);
 }
 
-// `done` = { [taskKey]: true }. Finished tasks don't get reminders.
-export async function topUp(done = {}) {
+// `done` = { [taskKey]: date or true }. Finished tasks don't get reminders.
+// Runs one at a time, so two quick ticks cannot mix up each other's reminders.
+let queue = Promise.resolve();
+export function topUp(done = {}) {
+  const run = queue.then(() => sync(done));
+  queue = run.catch(() => {});
+  return run;
+}
+
+// Changes only what differs from the reminders already on the phone. New ones are added before old ones
+// are removed, so one failure cannot wipe the rest.
+async function sync(done) {
   const saved = await loadSaved();
   if (Platform.OS === 'web') return { scheduled: 0, total: saved.events.filter(e => !(e.key && done[e.key])).length, web: true };
   await ensureChannel();
-  await Notifications.cancelAllScheduledNotificationsAsync();
   const now = Date.now() + 30 * 1000;
   const future = saved.events.filter(e => !(e.key && done[e.key])).map(e => ({ e, d: toDate(e.when) })).filter(x => x.d.getTime() > now);
   const batch = future.slice(0, LIMIT);
-  for (const { e, d } of batch) await scheduleOne(e, d);
+  const want = batch.map(({ e, d }) => [e, d]);
   // If the batch ends before the plan does, remind the user to open the app so it can schedule the rest.
   if (future.length > batch.length && batch.length) {
     const last = batch[batch.length - 1].d;
-    await scheduleOne({ id: 'open-app', title: 'Open Study Reminders', body: 'Tap to load your next study reminders.' }, new Date(last.getTime() - 60 * 60 * 1000));
+    want.push([{ id: 'open-app', title: 'Open Study Reminders', body: 'Tap to load your next study reminders.' }, new Date(last.getTime() - 60 * 60 * 1000)]);
   }
-  return { scheduled: batch.length, total: future.length, lastAt: batch.length ? batch[batch.length - 1].e.when : null };
+  // The app cannot check the plan while it is closed, so ask the student back after two quiet days.
+  const quiet = new Date(); quiet.setDate(quiet.getDate() + 2); quiet.setHours(19, 0, 0, 0);
+  if (future.some(x => x.d > quiet)) want.push([{ id: 'check-in', title: 'Still on track?', body: 'Two days without opening your plan. Tick what you finished.' }, quiet]);
+
+  const onPhone = await Notifications.getAllScheduledNotificationsAsync();
+  const have = new Map(onPhone.map(n => [n.identifier, n.content?.data?.sig]));
+  const ids = new Set(want.map(([e]) => e.id));
+  const add = want.filter(([e, d]) => have.get(e.id) !== signature(e, d));
+  const drop = [...have.keys()].filter(id => !ids.has(id) && !id.startsWith('test-'));
+  const remove = async () => { for (const id of drop) await Notifications.cancelScheduledNotificationAsync(id); };
+  const roomForBoth = have.size + add.length <= (Platform.OS === 'ios' ? 64 : 450);
+  if (!roomForBoth) await remove();
+  let failed = 0, reason = '';
+  for (const [e, d] of add) {
+    try { await scheduleOne(e, d); } catch (err) { failed++; reason = err?.message || String(err); }
+  }
+  if (add.length && failed === add.length) throw new Error(`Could not set the new reminders. Your earlier ones are ${roomForBoth ? 'still on' : 'partly removed, so please try again'}. ${reason}`);
+  if (roomForBoth) await remove();
+  return { scheduled: batch.length - failed, failed, total: future.length, lastAt: batch.length ? batch[batch.length - 1].e.when : null };
 }
 
 export async function loadSaved() {

@@ -30,6 +30,9 @@ import Check from 'lucide-react-native/icons/check';
 import CircleAlert from 'lucide-react-native/icons/circle-alert';
 import Zap from 'lucide-react-native/icons/zap';
 import Star from 'lucide-react-native/icons/star';
+import Copy from 'lucide-react-native/icons/copy';
+import Share from 'lucide-react-native/icons/share-2';
+import Pencil from 'lucide-react-native/icons/pencil';
 import Circle from 'lucide-react-native/icons/circle';
 
 const MAP = {
@@ -38,6 +41,7 @@ const MAP = {
   headsUp: AlarmClock, exam: GraduationCap, dayDone: CheckCheck, ok: CircleCheck, warn: TriangleAlert,
   streak: Flame, today: CalendarCheck, trophy: Trophy, behind: Hourglass, list: ListChecks, layers: Layers,
   check: Check, error: CircleAlert, subjects: BookOpen, calendar: CalendarDays, go: Zap,
+  copy: Copy, share: Share, score: Pencil,
   slot0: Sunrise, slot1: Target, slot2: Leaf, slot3: Star, slot4: Zap, slot5: Circle,
 };
 

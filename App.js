@@ -5,19 +5,26 @@ import { StatusBar } from 'expo-status-bar';
 import * as DocumentPicker from 'expo-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFonts, Inter_300Light, Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
-import { readSheet, parseCSV, pdfItemsToRows, buildFromTable, buildEvents, isExam, nice, iso, addMinutes, itemKey, cleanText } from './src/parse';
+import { readSheet, parseCSV, pdfItemsToRows, buildFromTable, buildEvents, isExam, nice, iso, addMinutes, itemKey, scoreKey, cleanText, withKeys } from './src/parse';
 import { Icon, slotIconName, eventIconName } from './src/Icons';
 import { usePdfReader } from './src/PdfReader';
 import { ensurePermission, applySchedule, topUp, loadSaved, clearAll, sendTest } from './src/scheduler';
 import Dashboard, { CheckBox } from './src/Dashboard';
 import { GlassScreen, Glass } from './src/Glass';
 import { DARK, LIGHT, withFonts } from './src/theme';
+import { alerts as findAlerts, examLoads, LIMITS } from './src/planCheck';
+import { planFacts, unanswered, replacePlan, promptFor } from './src/planState';
+import { PlanCheck, PromptSheet, ScoreSheet, ImportSheet, alertText } from './src/Check';
 
 const PLAN_KEY = 'study-reminders/plan';
 const DONE_KEY = 'study-reminders/done';
+const CHECK_KEY = 'study-reminders/check';   // scores, "Not done" answers and closed alerts
 const THEME_KEY = 'study-reminders/theme';
 const THEMES = [['system', 'auto', 'Auto'], ['light', 'light', 'Light'], ['dark', 'dark', 'Dark']];
 const PRE_STEPS = [0, 5, 10, 15, 30, 60];
+const MINUTE_STEPS = [15, 30, 45, 60, 90, 120];
+const START_OPTS = { preMin: 10, brief: true, briefTime: '07:30', hoursPerDay: LIMITS.hoursPerDay };
+const START_CHECK = { scores: [], missed: {}, closed: [] };
 
 const alert = (title, msg) => (Platform.OS === 'web' ? window.alert(`${title}\n\n${msg || ''}`) : Alert.alert(title, msg));
 const confirm = (title, msg) => Platform.OS === 'web' ? Promise.resolve(window.confirm(`${title}\n\n${msg}`))
@@ -55,13 +62,18 @@ export default function App() {
   const pdf = usePdfReader();
 
   const [plan, setPlan] = useState(null);
-  const [opts, setOpts] = useState({ preMin: 10, brief: true, briefTime: '07:30' });
+  const [opts, setOpts] = useState(START_OPTS);
+  const [check, setCheck] = useState(START_CHECK);
+  const [loaded, setLoaded] = useState(false);
+  const [more, setMore] = useState(null);         // the alert whose prompt is open
+  const [scoring, setScoring] = useState(null);   // { topic, skill, key }
+  const [incoming, setIncoming] = useState(null); // a new timetable waiting for the student's OK
   const [showPast, setShowPast] = useState(false);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
   const [editing, setEditing] = useState(null);   // { kind: 'slot'|'item'|'brief', index, time }
-  const [done, setDone] = useState({});           // { [taskKey]: true }
+  const [done, setDone] = useState({});           // { [taskKey]: the day it was ticked }
   const [tab, setTab] = useState('plan');
   const doneRef = useRef({});
 
@@ -78,25 +90,40 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      try { const p = JSON.parse(await AsyncStorage.getItem(PLAN_KEY)); if (p?.plan) { setPlan(p.plan); setOpts(p.opts); setTab('progress'); } } catch {}
+      try { const p = JSON.parse(await AsyncStorage.getItem(PLAN_KEY)); if (p?.plan) { setPlan(withKeys(p.plan)); setOpts({ ...START_OPTS, ...p.opts }); setTab('progress'); } } catch {}
       try { const d = JSON.parse(await AsyncStorage.getItem(DONE_KEY)) || {}; doneRef.current = d; setDone(d); } catch {}
+      try { const k = JSON.parse(await AsyncStorage.getItem(CHECK_KEY)); if (k) setCheck({ ...START_CHECK, ...k }); } catch {}
+      setLoaded(true);
       refreshStatus();
     })();
   }, []);
   useEffect(() => { if (plan) AsyncStorage.setItem(PLAN_KEY, JSON.stringify({ plan, opts })); }, [plan, opts]);
+  useEffect(() => { if (loaded) AsyncStorage.setItem(CHECK_KEY, JSON.stringify(check)); }, [check, loaded]);
 
   // Ticking a task saves it and (after a short pause) removes its upcoming reminders.
   const resync = useRef(null);
-  const toggleDone = useCallback(key => {
-    setDone(d => {
-      const n = { ...d }; if (n[key]) delete n[key]; else n[key] = true;
-      doneRef.current = n;
-      AsyncStorage.setItem(DONE_KEY, JSON.stringify(n));
-      return n;
-    });
+  const saveDone = useCallback(n => {
+    doneRef.current = n; setDone(n);
+    AsyncStorage.setItem(DONE_KEY, JSON.stringify(n));
     clearTimeout(resync.current);
     resync.current = setTimeout(() => refreshStatus(), 1500);
   }, [refreshStatus]);
+  const toggleDone = useCallback(key => {
+    const n = { ...doneRef.current }; if (n[key]) delete n[key]; else n[key] = iso(new Date());
+    saveDone(n);
+  }, [saveDone]);
+
+  // "Did you do these?" A task done earlier counts for its own day, not for today.
+  const answer = (items, yes) => {
+    if (yes) return saveDone({ ...doneRef.current, ...Object.fromEntries(items.map(it => [itemKey(it), it.date])) });
+    setCheck(k => ({ ...k, missed: { ...k.missed, ...Object.fromEntries(items.map(it => [itemKey(it), true])) } }));
+  };
+  const addScore = r => {
+    const day = iso(new Date());
+    setCheck(k => ({ ...k, scores: [...k.scores.filter(x => !(r.key && x.key === r.key)), { ...r, date: day }] }));
+    if (r.key) saveDone({ ...doneRef.current, [r.key]: doneRef.current[r.key] || day, [scoreKey(r)]: day });
+    setScoring(null);
+  };
 
   const pick = async () => {
     let res;
@@ -115,14 +142,46 @@ export default function App() {
       else throw new Error('Please choose a PDF, CSV or Excel file.');
       const p = buildFromTable(rows, asset.name);
       const dates = [...new Set(p.items.map(i => i.date))].sort();
-      setPlan(p);
-      setMsg({ ok: true, text: `Found ${p.items.length} tasks across ${dates.length} days (${nice(dates[0])} – ${nice(dates[dates.length - 1])})` });
+      if (plan) { setIncoming(p); setMsg(null); setBusy(false); return; }
+      setPlan({ ...p, importedAt: iso(new Date()) });
+      setMsg({ ok: true, text: `${p.skipped?.length ? `Skipped ${p.skipped.length} rows without a date or topic. ` : ''}Found ${p.items.length} tasks across ${dates.length} days (${nice(dates[0])} – ${nice(dates[dates.length - 1])})` });
     } catch (e) { setMsg({ ok: false, text: e.message }); }
     setBusy(false);
   };
 
+  // Replaces the timetable once the student agrees. If reminders were on, they follow the new one.
+  const useIncoming = async keep => {
+    const r = replacePlan(plan, incoming, doneRef.current, keep);
+    const fresh = { ...r.plan, importedAt: iso(new Date()) };
+    setIncoming(null); setPlan(fresh);
+    doneRef.current = r.done; setDone(r.done); AsyncStorage.setItem(DONE_KEY, JSON.stringify(r.done));
+    setCheck(k => ({ ...k, missed: {}, closed: [] }));
+    try {
+      if ((await loadSaved()).events.length) await refreshStatus(await applySchedule(buildEvents(fresh, opts), fresh.source, r.done));
+      setMsg({ ok: true, text: `${incoming.skipped?.length ? `Skipped ${incoming.skipped.length} rows without a date or topic. ` : ''}Your new timetable is in.` });
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+  };
+
   const events = useMemo(() => (plan ? buildEvents(plan, opts) : []), [plan, opts]);
   const today = iso(new Date());
+  const facts = useMemo(() => (plan ? planFacts(plan, done) : null), [plan, done]);
+  const limits = { ...LIMITS, hoursPerDay: opts.hoursPerDay };
+  const asking = plan ? unanswered(plan, done, check.missed, today) : [];
+  const found = facts ? findAlerts({ ...facts, scores: check.scores, today, since: plan.importedAt, limits })
+    .filter(a => !(a.kind === 'missed-days' && asking.length)) : [];   // ask first, then warn
+  // A closed alert may come back later as something new, so forget it once its situation has passed.
+  const foundIds = found.map(a => a.id).join('\n');
+  useEffect(() => {
+    if (!loaded || !facts) return;
+    setCheck(k => { const closed = k.closed.filter(id => foundIds.split('\n').includes(id)); return closed.length === k.closed.length ? k : { ...k, closed }; });
+  }, [foundIds, loaded]);
+  const noTimes = !!facts && facts.tasks.some(t => !t.done && !(t.minutes > 0));
+  const incomingWarning = () => {
+    const f = planFacts(incoming, {});
+    if (f.tasks.some(t => !(t.minutes > 0))) return '';
+    const tight = examLoads(f.tasks, f.exams, today, limits).filter(l => l.level === 'critical' || l.level === 'replan').sort((a, b) => b.load - a.load)[0];
+    return tight ? alertText({ kind: 'load', ...tight })[1] : '';
+  };
   const upcoming = events.filter(e => e.date >= today && !(e.key && done[e.key])).length;
 
   const turnOn = async () => {
@@ -189,7 +248,10 @@ export default function App() {
         </View>
 
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {plan && tab === 'progress' ? <Dashboard plan={plan} done={done} onToggle={toggleDone} today={today} c={c} /> : <>
+          {plan && tab === 'progress' ? <Dashboard plan={plan} done={done} onToggle={toggleDone} today={today} c={c}
+            check={<PlanCheck c={c} alerts={found.filter(a => !check.closed.includes(a.id))} ask={asking} scores={check.scores} noTimes={noTimes}
+              onMore={(a, reason) => setMore({ ...a, reason })} onScore={setScoring} onAnswer={answer}
+              onClose={id => setCheck(k => ({ ...k, closed: [...k.closed, id] }))} onSetTimes={() => setTab('plan')} />} /> : <>
             {!plan && (
               <View style={s.intro}>
                 <Text style={s.introSmall}>Your semester,</Text>
@@ -232,6 +294,7 @@ export default function App() {
                 <Text style={s.dropText}>Choose a PDF, CSV or Excel file</Text>
                 <Text style={[s.muted, { textAlign: 'center' }]}>Needs a “Date” column, or dates at the start of each line</Text>
               </Pressable>
+              <View style={s.btnRow}><Btn s={s} label="Make one with any AI" onPress={() => setMore({ prompt: 'timetable', reason: '' })} /></View>
               {msg && (
                 <View style={s.msgRow}>
                   {msg.ok != null && <Icon name={msg.ok ? 'ok' : 'error'} size={16} color={msg.ok ? c.good : c.bad} />}
@@ -246,12 +309,29 @@ export default function App() {
                 <Glass style={s.card}>
                   <Head s={s} c={c} icon="time" title="Set the times" step="02" />
                   {plan.slots.map((sl, i) => (
-                    <View key={i} style={s.setRow}>
+                    <View key={i} style={s.setBlock}>
+                    <View style={s.setRowIn}>
                       <View style={[s.setLabelBox, !sl.on && s.off]}><Icon name={slotIconName(i)} size={18} color={c.mute} /><Text style={s.setLabel} numberOfLines={1}>{cleanText(sl.short)}</Text></View>
                       <TimeChip s={s} time={sl.time} onPress={() => setEditing({ kind: 'slot', index: i, time: sl.time })} />
                       <Switch {...sw} value={sl.on} onValueChange={v => update(n => { n.slots[i].on = v; })} />
                     </View>
+                    {plan.items.some(it => it.slot === i && it.minutes == null && !isExam(it.text)) && (
+                      <View style={[s.pills, { marginTop: 8 }]}>
+                        {MINUTE_STEPS.map(m => (
+                          <Pressable key={m} onPress={() => update(n => { n.slots[i].minutes = m; })} style={[s.pill, sl.minutes === m && s.pillOn]} accessibilityLabel={`${cleanText(sl.short)} takes ${m} minutes`}>
+                            <Text style={[s.pillText, sl.minutes === m && s.pillTextOn]}>{m} min</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    )}
+                    </View>
                   ))}
+                  <View style={s.setRow}>
+                    <View style={s.setLabelBox}><Icon name="behind" size={18} color={c.mute} /><Text style={s.setLabel}>Study time each day</Text></View>
+                    <Pressable style={s.chip} hitSlop={6} accessibilityLabel="Less study time" onPress={() => setOpts(o => ({ ...o, hoursPerDay: Math.max(0.5, o.hoursPerDay - 0.5) }))}><Text style={s.chipText}>−</Text></Pressable>
+                    <Text style={[s.chipText, { minWidth: 44, textAlign: 'center' }]}>{opts.hoursPerDay} h</Text>
+                    <Pressable style={s.chip} hitSlop={6} accessibilityLabel="More study time" onPress={() => setOpts(o => ({ ...o, hoursPerDay: Math.min(16, o.hoursPerDay + 0.5) }))}><Text style={s.chipText}>+</Text></Pressable>
+                  </View>
                   <View style={s.setRow}>
                     <View style={[s.setLabelBox, !opts.brief && s.off]}><Icon name="morning" size={18} color={c.mute} /><Text style={s.setLabel}>Morning overview</Text></View>
                     <TimeChip s={s} time={opts.briefTime} onPress={() => setEditing({ kind: 'brief', time: opts.briefTime })} />
@@ -338,6 +418,10 @@ export default function App() {
           </SafeAreaView>
         )}
 
+        <PromptSheet open={more} c={c} onClose={() => setMore(null)}
+          build={name => promptFor({ name, topic: more.topic, reason: more.reason, examId: plan?.items.find(it => itemKey(it) === more.key)?.examId, plan, done, scores: check.scores, today, hoursPerDay: opts.hoursPerDay })} />
+        <ScoreSheet open={scoring} c={c} onClose={() => setScoring(null)} onSave={addScore} />
+        <ImportSheet next={incoming} c={c} finished={plan ? plan.items.filter(it => done[itemKey(it)]).length : 0} warning={incoming ? incomingWarning() : ''} onCancel={() => setIncoming(null)} onUse={useIncoming} />
         <TimeEditor s={s} c={c} editing={editing} onCancel={() => setEditing(null)} onSave={saveEdit} />
       </SafeAreaView>
       </GlassScreen>
@@ -428,6 +512,8 @@ const makeStyles = (c, fonts) => StyleSheet.create(withFonts({
   msg: { color: c.mute, fontSize: 13, flex: 1, lineHeight: 18 },
 
   setRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: hair, borderTopColor: c.line },
+  setBlock: { paddingVertical: 10, borderTopWidth: hair, borderTopColor: c.line },
+  setRowIn: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   setLabelBox: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   setLabel: { color: c.ink, fontWeight: '500', fontSize: 14, flexShrink: 1 },
   off: { opacity: 0.4 },

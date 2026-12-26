@@ -1,0 +1,124 @@
+// Run: npm test   (plain Node 22.15 or later; the phone parts are replaced by small stand-ins)
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const phone = { list: new Map(), failOn: null, log: [], store: {} };
+globalThis.__phone = phone;
+const stub = code => 'data:text/javascript,' + encodeURIComponent(code);
+const STUBS = {
+  'react-native': stub('export const Platform = { OS: "android" };'),
+  '@react-native-async-storage/async-storage': stub('const s = __phone.store; export default { getItem: async k => s[k] ?? null, setItem: async (k, v) => { s[k] = v; }, removeItem: async k => { delete s[k]; } };'),
+  'expo-notifications': stub(`const p = __phone;
+    export const setNotificationHandler = () => {}, setNotificationChannelAsync = async () => {};
+    export const AndroidImportance = {}, AndroidNotificationVisibility = {}, AndroidNotificationPriority = {}, SchedulableTriggerInputTypes = { DATE: 'date' };
+    export const scheduleNotificationAsync = async r => { p.log.push('add ' + r.identifier); if (p.failOn && p.failOn(r.identifier)) throw new Error('phone said no'); p.list.set(r.identifier, r); };
+    export const getAllScheduledNotificationsAsync = async () => [...p.list.values()].map(r => ({ identifier: r.identifier, content: r.content }));
+    export const cancelScheduledNotificationAsync = async id => { p.log.push('drop ' + id); p.list.delete(id); };
+    export const cancelAllScheduledNotificationsAsync = async () => p.list.clear();`),
+};
+registerHooks({ resolve(spec, ctx, next) {
+  if (STUBS[spec]) return { url: STUBS[spec], shortCircuit: true };
+  if (spec.startsWith('.') && !/\.m?js$/.test(spec) && existsSync(fileURLToPath(new URL(spec + '.js', ctx.parentURL)))) return next(spec + '.js', ctx);
+  return next(spec, ctx);
+} });
+
+const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso } = await import('../src/parse.js');
+const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, alerts } = await import('../src/planCheck.js');
+const { planFacts, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
+const { applySchedule, topUp } = await import('../src/scheduler.js');
+
+const T = '2027-01-01';
+const mk = (n, minutes, extra = {}) => ({ date: addDays(T, n), minutes, done: false, ...extra });
+const exam = [{ subject: 'A', date: addDays(T, 10) }];   // 10 days x 2 h = 20 h
+
+/* load: 80 / 90 / 100 */
+assert.deepEqual([0.8, 0.81, 0.89, 0.9, 1, 1.01].map(x => loadLevel(x)), ['ok', 'light', 'light', 'replan', 'replan', 'critical']);
+const ex = b => examLoads([mk(-1, b * 60), mk(1, 900)], exam, T)[0];
+assert.equal(ex(1).level, 'ok'); assert.equal(ex(2).level, 'light'); assert.equal(ex(3).level, 'replan'); assert.equal(ex(6).level, 'critical');
+assert.equal(examLoads([mk(0, 60)], [{ subject: 'A', date: addDays(T, 1) }], T, { ...LIMITS, hoursPerDay: 0 })[0].load, Infinity);
+assert.equal(examLoads([], exam, T)[0].level, 'ok');
+const plan80 = Array.from({ length: 30 }, (_, i) => mk(i, 96));
+const at = k => examLoads(plan80, [{ subject: 'A', date: addDays(T, 30) }], addDays(T, k))[0].level;
+assert.deepEqual([0, 1, 3, 4, 6, 7].map(at), ['ok', 'light', 'light', 'replan', 'replan', 'critical']);
+const two = [{ subject: 'A', date: addDays(T, 1) }, { subject: 'B', date: addDays(T, 20) }];
+const l2 = examLoads([mk(-1, 600, { subject: 'B' }), mk(0, 60, { subject: 'A' })], two, T);
+assert.equal(l2[0].level, 'ok'); assert.equal(l2[1].backlog, 600);
+assert.equal(examLoads([mk(0, 120, { done: true, doneOn: T })], exam, T)[0].time, 1080);
+
+/* streak and readiness */
+assert.equal(missedStreak([mk(-4, 30, { done: true, doneOn: addDays(T, -4) }), mk(-3, 30), mk(-1, 30)], T), 2);
+const s = (n, marks, total = 10) => ({ date: addDays(T, n), marks, total });
+assert.equal(readiness([]), 'untested'); assert.equal(readiness([s(0, 9), s(0, 9)]), 'almost');
+assert.equal(readiness([s(0, 9), s(3, 8.5)]), 'ready'); assert.equal(readiness([s(0, 9), s(3, 8)]), 'almost');
+assert.equal(readiness([s(0, 9), s(3, 4)]), 'not-ready'); assert.equal(readiness([s(0, 4, 4), s(3, 4, 4)]), 'almost');
+
+/* the new one-row-per-task file */
+const csv = `task_id,exam_id,deadline,date,start_local,minutes,topic,skill,activity
+t1,PHY,2027-01-11,2026-12-31,18:00,45,Optics,General,study
+t2,PHY,2027-01-11,2026-12-31,18:00,30,Waves,General,study
+t3,PHY,2027-01-11,2027-01-02,07:30,30,Optics,Objective,test
+t4,ENG,2027-01-15,2027-01-03,,60,Policy essay,Writing,study
+x1,PHY,2027-01-11,2027-01-11,10:00,180,Physics,General,exam
+x2,ENG,2027-01-15,2027-01-15,10:00,180,English,General,exam
+bad,,,soon,,10,Nope,General,study`;
+const p = buildFromTable(parseCSV(csv), 'new.csv');
+assert.equal(p.items.length, 6); assert.deepEqual(p.skipped, [8]);
+assert.deepEqual(p.items.map(itemKey), ['id:t1', 'id:t2', 'id:t3', 'id:t4', 'id:x1', 'id:x2']);
+const f = planFacts(p, {});
+assert.equal(f.tasks.length, 4); assert.equal(f.exams.length, 2); assert.equal(f.tests.length, 1);
+assert.equal(examLoads(f.tasks, f.exams, T)[0].work, 105);      // the essay belongs to the later exam
+/* the bug: two tasks at the same date and time are ticked separately */
+assert.deepEqual(unanswered(p, { 'id:t1': T }, {}, T).map(i => i.topic), ['Waves']);
+
+/* old files: same ticks as before, separate ticks for tasks that shared a slot, no made-up minutes */
+const oldPlan = withKeys({ slots: [{ label: 'Main', short: 'Main', time: '10:00', on: true }], items: [
+  { id: 0, date: '2027-01-01', slot: 0, text: 'AAA', on: true }, { id: 1, date: '2027-01-02', slot: 0, text: 'BBB', on: true }, { id: 2, date: '2027-01-02', slot: 0, text: 'CCC', on: true }] });
+assert.equal(itemKey(oldPlan.items[0]), '2027-01-01|0');
+assert.equal(new Set(oldPlan.items.map(itemKey)).size, 3);
+assert.deepEqual(withKeys(oldPlan), oldPlan);
+const of = planFacts(oldPlan, {});
+assert.equal(of.tasks[0].minutes, null); assert.equal(of.exams[0].end, true);
+assert.ok(!alerts({ ...of, today: T }).some(a => a.kind === 'load'));
+
+/* alerts */
+const base = { ...f, today: '2027-01-04', scores: [{ topic: 'Optics', skill: 'Objective', date: '2027-01-03', marks: 3, total: 10 }] };
+const a = alerts(base);
+assert.deepEqual(a.map(x => x.kind), ['missed-days', 'weak-score', 'score-missing']);
+assert.equal(a[2].prompt, 'Objective');
+assert.ok(!alerts({ ...base, since: '2027-01-04' }).some(x => x.kind === 'weak-score'));
+assert.deepEqual(alerts(base).map(x => x.id), a.map(x => x.id));   // same situation, same id
+
+/* a new timetable: finished work and scores stay, ticks follow only the same task */
+const next = buildFromTable(parseCSV(csv.replace('t1,PHY,2027-01-11,2026-12-31', 't9,PHY,2027-01-11,2027-01-05').replace('Waves', 'Heat')), 'next.csv');
+const r = replacePlan(p, next, { 'id:t1': T, 'id:t2': T, 'id:t3': T, 'score|id:t3': T }, true);
+assert.equal(r.plan.items.length, 8);
+assert.ok(!r.done['id:t2']); assert.ok(r.done['id:t2|finished Waves']); assert.ok(r.done['score|id:t3']);
+assert.equal(new Set(r.plan.items.map(itemKey)).size, 8);
+assert.equal(replacePlan(p, next, { 'id:t1': T }, false).plan.items.length, 6);
+
+/* prompts */
+const tt = promptFor({ name: 'timetable', plan: p, done: { 'id:t1': T }, scores: base.scores, today: T, hoursPerDay: 2.5, reason: 'Behind' });
+for (const x of ['Hours per day: 2.5', 't1 | Optics', 'Why I need a new timetable: Behind', '3/10 (30%)', 'Physics 2027-01-11', 'MISSED (1)']) assert.ok(tt.includes(x), x);
+const q = promptFor({ name: 'Vocabulary', topic: 'Policy words', plan: p, scores: [], today: T, examId: 'ENG' });
+assert.ok(q.includes('Exam: English, 2027-01-15 (14 days left)')); assert.ok(q.includes('Test type: Vocabulary'));
+for (const n of ['timetable', 'General', 'Objective', 'Grammar', 'Vocabulary', 'Comprehension', 'Reading', 'Writing', 'Typing']) {
+  assert.ok(!/\{[^}]*\}|undefined|NaN/.test(promptFor({ name: n, plan: null, today: T, hoursPerDay: 2 })), n);
+}
+
+/* reminders: change only what differs, survive a failure */
+const far = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+const mkPlan = (time2 = '10:00') => withKeys({ slots: [{ label: 'Main', short: 'Main', time: '10:00', on: true }], items: [3, 4, 5].map((n, id) => ({ id, tid: `r${n}`, date: far(n), slot: 0, text: `Task ${n}`, time: n === 4 ? time2 : null, on: true })) });
+const ev = pl => buildEvents(pl, { preMin: 0, brief: false });
+let res = await applySchedule(ev(mkPlan()), 'x', {});
+assert.equal(res.scheduled, 3); assert.equal(phone.list.size, 4);   // 3 tasks + the two-day check-in
+phone.log.length = 0; await topUp({}); assert.deepEqual(phone.log, []);
+await topUp({ 'id:r3': true }); assert.equal(phone.log.length, 1); assert.match(phone.log[0], /^drop .*r3$/);
+phone.log.length = 0; phone.failOn = () => true;
+await assert.rejects(applySchedule(ev(mkPlan('12:00')), 'x', { 'id:r3': true }), /still on/);
+assert.ok([...phone.list.keys()].some(k => k.includes('10:00-id:r4')));   // the old reminder is still there
+phone.failOn = null; await topUp({ 'id:r3': true });
+assert.ok([...phone.list.keys()].some(k => k.includes('12:00-id:r4')) && ![...phone.list.keys()].some(k => k.includes('10:00-id:r4')));
+await Promise.all([topUp({}), topUp({ 'id:r3': true })]); assert.equal([...phone.list.keys()].filter(k => k.includes('r3')).length, 0);
+console.log('all checks passed');

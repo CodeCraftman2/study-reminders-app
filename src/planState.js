@@ -1,0 +1,103 @@
+// Connects the saved plan, ticks and scores to the offline checks and the prompts.
+import { itemKey, scoreKey, isExam, detectSubjects, subjectOf, stripEmoji, cleanText, SKILLS } from './parse';
+import { addDays, groupScores } from './planCheck';
+import { PROMPTS } from './prompts';
+
+const tag = text => SKILLS.find(s => new RegExp(`\\[${s}\\]`, 'i').test(text));
+const textMinutes = text => { const m = text.match(/\((\d+)\s*min/i); return m ? +m[1] : null; };
+export const minutesOf = (it, plan) => it.minutes || textMinutes(it.text) || plan.slots[it.slot]?.minutes || null;
+export const skillOf = it => it.skill || tag(it.text) || 'General';
+export const topicOf = it => cleanText(it.topic || it.text.replace(/\[[^\]]*\]|\(\d+\s*min[^)]*\)/gi, ''));
+
+export function planFacts(plan, done) {
+  const subjects = detectSubjects(plan.items);
+  const work = plan.items.filter(it => !isExam(it.text));
+  const tasks = work.map(it => ({
+    key: itemKey(it), date: it.date, minutes: minutesOf(it, plan), done: !!done[itemKey(it)],
+    doneOn: !done[itemKey(it)] ? null : typeof done[itemKey(it)] === 'string' ? done[itemKey(it)] : it.date,
+    examId: it.examId, deadline: it.deadline, subject: subjectOf(it.text, subjects) || '',
+  }));
+  const exams = plan.items.filter(it => isExam(it.text)).map(it => ({
+    examId: it.examId, date: it.date, subject: subjectOf(it.text, subjects) || cleanText(it.topic || stripEmoji(it.text)),
+  }));
+  // A plan with no exam in it still has to fit before its last day ends.
+  if (!exams.length && work.length) exams.push({ date: addDays(work.map(i => i.date).sort().pop(), 1), subject: 'the end of your plan', end: true });
+  const tests = plan.items.filter(it => it.activity === 'test').map(it => ({ key: itemKey(it), date: it.date, topic: it.topic, skill: it.skill, scored: !!done[scoreKey(it)] }));
+  return { tasks, exams, tests };
+}
+
+// Past tasks with no tick and no "Not done" answer yet.
+export const unanswered = (plan, done, missed, today) => plan.items.filter(it => it.date < today && !isExam(it.text) && it.activity !== 'test' && !done[itemKey(it)] && !missed[itemKey(it)]);
+
+// Puts a new timetable in place of the old one. Ticks follow a task only if it is the same task.
+export function replacePlan(oldPlan, newPlan, done, keepFinished) {
+  if (!oldPlan) return { plan: newPlan, done };
+  const old = new Map(oldPlan.items.map(it => [itemKey(it), it]));
+  const next = {}; const plan = { ...newPlan, slots: newPlan.slots.map(s => ({ ...s })), items: [...newPlan.items] };
+  for (const it of newPlan.items) {
+    const was = old.get(itemKey(it));
+    if (!was || was.text !== it.text) continue;
+    for (const k of [itemKey(it), scoreKey(it)]) if (done[k]) next[k] = done[k];
+  }
+  if (keepFinished) {
+    const taken = new Set(newPlan.items.map(itemKey));
+    for (const it of oldPlan.items) {
+      const key = itemKey(it);
+      if (!done[key] || next[key]) continue;
+      const label = oldPlan.slots[it.slot].label;
+      let slot = plan.slots.findIndex(s => s.label === label);
+      if (slot < 0) slot = plan.slots.push({ ...oldPlan.slots[it.slot] }) - 1;
+      const kept = taken.has(key) ? `${key}|finished ${it.text}` : key;
+      if (taken.has(kept)) continue;
+      taken.add(kept);
+      plan.items.push({ ...it, slot, key: kept });
+      next[kept] = done[key];
+      if (done[`score|${key}`]) next[`score|${kept}`] = done[`score|${key}`];
+    }
+  }
+  plan.items = plan.items.sort((a, b) => a.date.localeCompare(b.date)).map((it, id) => ({ ...it, id }));
+  return { plan, done: next };
+}
+
+const pct = r => `${Math.round((r.marks / r.total) * 100)}%`;
+
+// What the outside AI needs to know to make a new timetable.
+export function statusText({ plan, done, scores, today, reason }) {
+  const line = it => [it.tid || itemKey(it), topicOf(it), skillOf(it), it.activity || 'study', it.date, `${minutesOf(it, plan) || '?'} min`].join(' | ');
+  const work = plan.items.filter(it => !isExam(it.text));
+  const part = (title, list) => `${title} (${list.length}):\n${list.length ? list.join('\n') : 'none'}`;
+  return [
+    `Today: ${today}`, reason && `Why I need a new timetable: ${reason}`,
+    'Each task is: ID | topic | skill | activity | date | minutes',
+    part('FINISHED', work.filter(it => done[itemKey(it)]).map(line)),
+    part('MISSED', work.filter(it => !done[itemKey(it)] && it.date < today).map(line)),
+    part('STILL PLANNED', work.filter(it => !done[itemKey(it)] && it.date >= today).map(line)),
+    part('SCORES, oldest first', groupScores(scores).map(g => `${g.topic} | ${g.skill} | ${g.results.map(r => `${r.date} ${r.marks}/${r.total} (${pct(r)})`).join(', ')}`)),
+  ].filter(Boolean).join('\n');
+}
+
+export function fillPrompt(name, values) {
+  const text = PROMPTS[name] || PROMPTS.General;
+  return text.replace(/\{([^{}\n]+)\}/g, (_, k) => values[k.split(',')[0].trim()] ?? (k === 'Grammar or Vocabulary' ? name : ''))
+    .replace(/^Exam: , {2}?\( ?days left\)$/m, 'Exam:').replace(/^Exam: ,.*\( days left\)$/m, 'Exam:');
+}
+
+// Fills in what the phone knows. Anything it does not know stays blank for the student.
+export function promptFor({ name, topic, reason, plan, done = {}, scores = [], today, hoursPerDay, examId }) {
+  if (name === 'timetable') {
+    const exams = plan ? plan.items.filter(it => isExam(it.text)) : [];
+    return fillPrompt(name, {
+      topics: plan ? 'see STATUS below' : '', hours_per_day: String(hoursPerDay),
+      exam_dates: exams.map(it => `${cleanText(it.topic || it.text)} ${it.date}`).join('; '),
+      status: plan ? `\n${statusText({ plan, done, scores, today, reason })}\n` : 'none',
+    });
+  }
+  const exams = plan ? planFacts(plan, done).exams.filter(e => !e.end && e.date > today).sort((a, b) => a.date.localeCompare(b.date)) : [];
+  const exam = exams.find(e => examId && e.examId === examId) || exams[0];
+  const last = groupScores(scores).find(g => g.skill === name && g.topic.trim().toLowerCase() === (topic || '').trim().toLowerCase())?.last;
+  return fillPrompt(name, {
+    topic: topic || '', exam: exam?.subject || '', exam_date: exam?.date || '',
+    days_left: exam ? String(Math.round((Date.parse(exam.date) - Date.parse(today)) / 864e5)) : '',
+    last_score: last ? `${last.marks}/${last.total} (${pct(last)}) on ${last.date}` : 'none yet',
+  });
+}

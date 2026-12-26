@@ -69,7 +69,7 @@ const Head = ({ icon, title, s, c, right }) => (
   </View>
 );
 
-export default function Dashboard({ plan, done, onToggle, today, c }) {
+export default function Dashboard({ plan, done, onToggle, today, c, check }) {
   const s = useMemo(() => makeStyles(c), [c]);
   const st = useMemo(() => progressStats(plan, done, today), [plan, done, today]);
   const [sel, setSel] = useState(today);
@@ -107,6 +107,8 @@ export default function Dashboard({ plan, done, onToggle, today, c }) {
           <Text style={[s.chipText, { color: behind ? c.bad : c.good }]}>{behind ? `${behind} task${behind > 1 ? 's' : ''} behind` : 'On track'}</Text>
         </View>
       </Glass>
+
+      {check}
 
       {/* Tiles */}
       <View style={s.tiles}>

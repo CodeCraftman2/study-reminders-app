@@ -60,6 +60,8 @@ function defaultTime(label, i) {
 }
 export function buildFromTable(rows, source) {
   rows = rows.map(r => (r || []).map(c => (typeof c === 'string' ? norm(c) : c)));
+  const byTask = buildFromTaskRows(rows, source);
+  if (byTask) return byTask;
   let h = -1, dateCol = -1;
   for (let i = 0; i < Math.min(rows.length, 40) && h < 0; i++) {
     const j = rows[i].findIndex(c => /^(date|day|dates|day\s*\/\s*date)\b/i.test(String(c)) && !parseDate(c));
@@ -98,7 +100,54 @@ export function buildFromTable(rows, source) {
     });
   }
   if (!items.length) throw new Error('Found a table but no dated tasks in it.');
-  return { source, slots, items };
+  return withKeys({ source, slots, items });
+}
+
+// One row per task: task_id, exam_id, deadline, date, start_local, minutes, topic, skill, activity
+// (the format the timetable prompt asks for). Returns null when the file is not in this format.
+function buildFromTaskRows(rows, source) {
+  const name = c => norm(c).toLowerCase().replace(/[\s-]+/g, '_');
+  const h = rows.slice(0, 40).findIndex(r => { const n = r.map(name); return ['task_id', 'date', 'topic'].every(x => n.includes(x)); });
+  if (h < 0) return null;
+  const head = rows[h].map(name);
+  const at = (r, n) => { const j = head.indexOf(n); return j < 0 ? '' : r[j] ?? ''; };
+  const slots = [], items = [], bad = [];
+  rows.slice(h + 1).forEach((r, i) => {
+    if (!r.some(c => norm(c))) return;
+    const d = parseDate(at(r, 'date')), topic = norm(at(r, 'topic'));
+    if (!d || !topic) { if (r.filter(c => norm(c)).length > 2) bad.push(h + i + 2); return; }
+    const act = norm(at(r, 'activity')).toLowerCase();
+    const activity = /^exam/.test(act) ? 'exam' : /test|quiz|review/.test(act) ? 'test' : 'study';
+    const skill = SKILLS.find(x => x.toLowerCase() === norm(at(r, 'skill')).toLowerCase()) || 'General';
+    const label = activity === 'exam' ? 'Exam' : skill === 'General' ? 'Study' : skill;
+    let slot = slots.findIndex(x => x.label === label);
+    if (slot < 0) slot = slots.push({ label, short: label, time: defaultTime(label, slots.length), on: true }) - 1;
+    const min = Number(at(r, 'minutes')), due = parseDate(at(r, 'deadline'));
+    items.push({
+      id: items.length, tid: norm(at(r, 'task_id')), date: iso(d), phase: '', slot, topic, skill, activity,
+      text: activity === 'exam' ? `EXAM: ${topic}` : activity === 'test' ? `Test: ${topic}` : topic,
+      time: parseTime(at(r, 'start_local')), minutes: min > 0 ? Math.round(min) : null,
+      examId: norm(at(r, 'exam_id')), deadline: due ? iso(due) : '', on: true,
+    });
+  });
+  if (!items.length) throw new Error('Found the task columns but no dated tasks in them.');
+  return withKeys({ source, slots, items, skipped: bad });
+}
+
+export const SKILLS = ['General', 'Objective', 'Grammar', 'Vocabulary', 'Comprehension', 'Reading', 'Writing', 'Typing'];
+
+// Gives every task its own key. A task alone in its day and column keeps the key older versions used,
+// so its tick survives the update. Tasks that shared a key get separate ones and start unticked.
+export function withKeys(plan) {
+  const seen = {}, shared = {};
+  const old = it => `${it.date}|${it.slot}`;
+  plan.items.forEach(it => { shared[old(it)] = (shared[old(it)] || 0) + 1; });
+  return { ...plan, items: plan.items.map(it => {
+    if (it.key) return it;
+    const base = it.tid ? `id:${it.tid}` : shared[old(it)] === 1 ? old(it) : `${old(it)}|${it.text}`;
+    seen[base] = (seen[base] || 0) + 1;
+    return { ...it, key: seen[base] === 1 ? base : `${base}#${seen[base]}` };
+  }) };
 }
 
 /* ---------- readers ---------- */
@@ -204,12 +253,16 @@ export function buildEvents(plan, { preMin = 10, brief = true, briefTime = '07:3
     const t = it.time || s.time; const name = stripEmoji(s.short) || 'Task';
     const exam = isExam(it.text);
     const body = cleanText(it.text);
-    events.push({ id: `${it.date}-${t}-${it.id}`, key: itemKey(it), slot: it.slot, date: it.date, time: t, icon: exam ? '📝' : firstEmoji(s.short),
+    events.push({ id: `${it.date}-${t}-${itemKey(it)}`, key: itemKey(it), slot: it.slot, date: it.date, time: t, icon: exam ? '📝' : firstEmoji(s.short),
       title: `${exam ? 'EXAM DAY · ' : ''}${name} · ${t}`, body });
     if (preMin > 0) {
       const pt = addMinutes(t, -preMin);
       const pdate = pt > t ? iso(new Date(new Date(it.date + 'T00:00').getTime() - 864e5)) : it.date;
-      events.push({ id: `${it.date}-${t}-${it.id}-pre`, key: itemKey(it), date: pdate, time: pt, icon: '⏰', title: `In ${preMin} min: ${name}`, body });
+      events.push({ id: `${it.date}-${t}-${itemKey(it)}-pre`, key: itemKey(it), date: pdate, time: pt, icon: '⏰', title: `In ${preMin} min: ${name}`, body });
+    }
+    if (it.activity === 'test') {
+      const next = iso(new Date(new Date(it.date + 'T12:00').getTime() + 864e5));
+      events.push({ id: `${next}-${itemKey(it)}-score`, key: scoreKey(it), date: next, time: briefTime, icon: '', title: 'How did the test go?', body: `Add your score for ${cleanText(it.topic)}` });
     }
     (byDate[it.date] ||= []).push(`${t} ${name}: ${body}`);
   }
@@ -221,8 +274,9 @@ export function buildEvents(plan, { preMin = 10, brief = true, briefTime = '07:3
 export const firstEmoji = s => (String(s ?? '').match(EMOJI_RE) || [''])[0];
 
 /* ---------- progress ---------- */
-// Stable key for a task (survives re-uploading the same plan).
-export const itemKey = it => `${it.date}|${it.slot}`;
+// Stable key for a task (survives re-uploading the same plan). Set by withKeys.
+export const itemKey = it => it.key;
+export const scoreKey = it => `score|${it.key}`;   // "done" once the test has a score
 
 // Subjects = short ALL-CAPS codes that recur in the plan (AMIPT, PTCD, GE…).
 export function detectSubjects(items) {

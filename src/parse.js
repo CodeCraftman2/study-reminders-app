@@ -129,7 +129,7 @@ function buildFromTaskRows(rows, source) {
     if (slot < 0) slot = slots.push({ label, short: label, time: defaultTime(label, slots.length), on: true }) - 1;
     const min = Number(at(r, 'minutes')), due = parseDate(at(r, 'deadline'));
     items.push({
-      id: items.length, tid: norm(at(r, 'task_id')), date: iso(d), phase: '', slot, topic, skill, activity,
+      id: items.length, tid: norm(at(r, 'task_id')), date: iso(d), phase: norm(at(r, 'phase') || at(r, 'stage') || at(r, 'module') || at(r, 'week')), slot, topic, skill, activity,
       text: activity === 'exam' ? `EXAM: ${topic}` : activity === 'test' ? `Test: ${topic}` : topic,
       time: parseTime(at(r, 'start_local')), minutes: min > 0 ? Math.round(min) : null,
       examId: norm(at(r, 'exam_id')), subjectId: subjectAt(r), deadline: due ? iso(due) : '', on: true,

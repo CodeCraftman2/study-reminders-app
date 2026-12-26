@@ -24,7 +24,7 @@ There is one widget. Press and hold it, then drag its edges; it shows what fits:
 
 | Size | Shows |
 |---|---|
-| 1×1 | today's progress |
+| 1×1 | current phase or task, with progress when space permits |
 | 2×1, 4×1 | the next task |
 | 2×2 | today's tasks |
 | 4×2 (medium) | one of three views, with a list that scrolls |
@@ -46,6 +46,8 @@ Medium and large widgets have three views, in this order and round again: **Prog
 - A list shows up to 30 rows. After a tick the widget is drawn again, so its list may go back to the top.
 
 Sizes with tabs show the tab you chose. Smaller sizes always show today; on a day without tasks the ring says "of plan" and shows the whole plan.
+
+Widget rows show the task and its phase. Add an optional phase column to your timetable. Scheduled times still control task order and reminders.
 
 Tap a circle to tick a task without opening the app; its reminders stop too. The widget uses the theme you chose in the app: light, dark, or the same as the phone. It refreshes when something changes in the app, and about every 30 minutes otherwise, so a new day can appear a little after midnight.
 

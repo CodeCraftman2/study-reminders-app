@@ -58,17 +58,19 @@ function make(look, scale) {
   const card = { backgroundColor: c.card, borderRadius: 16, borderWidth: 1, borderColor: c.line };
   // The circle's tap area is as tall as its row and at least 40 wide. The rest of the row opens the app.
   const Tick = ({ t, size = 20, height = 36 }) => (
-    <Box clickAction="TICK" clickActionData={{ key: t.key }} accessibilityLabel={`${t.done ? 'Untick' : 'Tick'} ${t.title}`} style={{ width: 40, height, alignItems: 'center', justifyContent: 'center' }}>
+    <Box clickAction="TICK" clickActionData={{ key: t.key }} accessibilityLabel={`${t.done ? 'Untick' : 'Tick'} ${[t.title, t.phase].filter(Boolean).join(', ')}`} style={{ width: 40, height, alignItems: 'center', justifyContent: 'center' }}>
       <SvgWidget style={{ width: size, height: size }} svg={`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">${t.done
         ? `<circle cx="12" cy="12" r="11" fill="${c.accent}"/><path d="M7 12.4l3.4 3.4L17 9" stroke="${c.onAccent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
         : `<circle cx="12" cy="12" r="10.4" stroke="${c.mute}" stroke-width="1.7"/>`}</svg>`} />
     </Box>
   );
-  const TaskRow = ({ t, height = 36, dated = false, times = true, link = null }) => (
+  const TaskRow = ({ t, height = 36, dated = false, link = null }) => (
     <Box {...link} style={{ ...row, ...wide, height }}>
       <Tick t={t} height={height} />
-      <T text={t.title} size={13.5} weight={500} color={t.done ? c.mute : c.ink} style={{ width: 0, flex: 1 }} />
-      {times && <T text={dated ? shortDate(t.date) : t.time} size={12} color={t.late ? c.warn : c.mute} style={{ marginLeft: 8, marginRight: 4 }} />}
+      <Box style={{ width: 0, flex: 1, paddingRight: 4 }}>
+        <T text={t.title} size={12.5} weight={500} lines={t.phase || dated ? 1 : 2} color={t.done ? c.mute : c.ink} />
+        {(!!t.phase || dated) && <T text={[t.phase, dated && shortDate(t.date)].filter(Boolean).join(' · ')} size={11} color={t.late ? c.warn : c.mute} />}
+      </Box>
     </Box>
   );
   return { c, T, Ic, Background, Ring, Bar, card, Tick, TaskRow };
@@ -77,7 +79,7 @@ function make(look, scale) {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const shortDate = d => `${+d.slice(8)} ${MONTHS[+d.slice(5, 7) - 1]}`;
 // When and why this is the task shown.
-const when = t => (t.late ? ['Overdue', shortDate(t.date), t.others > 0 && `+${t.others} more`] : [t.day, t.time]).filter(Boolean).join(' · ');
+const when = t => [t.phase, t.late ? 'Overdue ' + shortDate(t.date) : t.day || (!t.phase && 'Today')].filter(Boolean).join(' · ');
 const daysLeft = (n, short) => (n === 0 ? 'today' : short ? `${n} d` : n === 1 ? '1 day left' : `${n} days left`);
 
 // When not every task fits, the open ones come first.
@@ -86,12 +88,15 @@ const fit = (list, n) => (list.length <= n ? list : openFirst(list).slice(0, n))
 
 /* ---------- one column ---------- */
 function Tiny({ k, m, w, h }) {
-  const size = Math.floor(Math.min(w - 14, h >= 120 ? h * 0.62 : h - 14, 110));
+  const focus = m.today.length && m.todayCount.done === m.todayCount.total ? m.today[m.today.length - 1] : m.next;
+  const label = focus && (focus.phase || focus.title);
+  const showExam = h >= 150 && m.exam;
+  const size = Math.floor(Math.min(w - 12, h - (showExam ? 46 : 0) - (label ? 26 : 12), 110));
   return (
-    <Box style={{ width: 'match_parent', height: 'match_parent', alignItems: 'center', justifyContent: 'center' }}>
-      <k.Ring value={m.compact.share} scope={m.compact.scope} size={size} icon={size >= 56} />
-      {h >= 120 && m.exam && <k.T text={m.exam.days === 0 ? 'Today' : `${m.exam.days} d`} size={16} weight={600} color={k.c.accent} style={{ marginTop: 6 }} />}
-      {h >= 120 && m.exam && <k.T text="to exam" size={11} color={k.c.mute} />}
+    <Box style={{ ...wide, height: 'match_parent', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 }}>
+      {size >= 36 && <k.Ring value={m.compact.share} scope={m.compact.scope} size={size} icon={size >= 56} />}
+      {!!label && <k.T text={label} size={11.5} weight={600} lines={size < 36 ? 2 : 1} style={{ ...wide, textAlign: 'center' }} />}
+      {showExam && <k.T text={m.exam.days === 0 ? 'Exam today' : `Exam in ${m.exam.days}d`} size={11} color={k.c.accent} />}
     </Box>
   );
 }
@@ -133,8 +138,8 @@ function Today({ k, m, w, h }) {
           <k.T text="Today" size={16} weight={600} style={{ marginLeft: 8, width: 0, flex: 1 }} />
           <k.Ic name="next" size={18} color={k.c.mute} />
         </Box>
-        {list.length ? <Box style={{ ...wide, marginLeft: -9 }}>{fit(list, n).map(t => <k.TaskRow key={t.key} t={t} height={line} times={w >= 210} />)}</Box>
-          : <k.T text={!m.next ? 'No tasks today.' : m.next.late ? `No tasks today. Catch up on ${m.next.title}` : `No tasks today. Next: ${m.next.title}`} size={13} color={k.c.mute} lines={3} style={{ marginTop: 6 }} />}
+        {list.length ? <Box style={{ ...wide, marginLeft: -9 }}>{fit(list, n).map(t => <k.TaskRow key={t.key} t={t} height={line} />)}</Box>
+          : <k.T text={!m.next ? 'No tasks today.' : m.next.late ? `No tasks today. Catch up on ${m.next.phase || m.next.title}` : `No tasks today. Next: ${m.next.phase || m.next.title}`} size={13} color={k.c.mute} lines={3} style={{ marginTop: 6 }} />}
         {more && <k.T text={`+ ${list.length - n} more`} size={12} color={k.c.mute} style={{ marginLeft: 31 }} />}
       </Box>
       <Box style={{ ...wide }}>
@@ -163,7 +168,7 @@ function Strip({ k, m, h }) {
       <k.Ring value={m.compact.share} scope={m.compact.scope} size={Math.floor(Math.min(h - 18, 64))} />
       <Box style={{ width: 0, flex: 1, marginLeft: 12 }}>
         <k.T text={t ? t.title : 'All done'} size={14.5} weight={600} />
-        <k.T text={[t && (t.late || t.day ? when(t) : `Today · ${t.time}`), m.exam && `exam ${m.exam.days === 0 ? 'today' : `in ${m.exam.days} d`}`].filter(Boolean).join(' · ') || 'Nothing left to do'} size={12} color={t?.late ? k.c.warn : k.c.mute} style={{ marginTop: 2 }} />
+        <k.T text={[t && when(t), m.exam && `exam ${m.exam.days === 0 ? 'today' : `in ${m.exam.days} d`}`].filter(Boolean).join(' · ') || 'Nothing left to do'} size={12} color={t?.late ? k.c.warn : k.c.mute} style={{ marginTop: 2 }} />
       </Box>
       {t && <k.Tick t={t} size={26} height={48} />}
     </Box>
@@ -238,7 +243,7 @@ const Load = ({ k, m, size }) => {
   if (load == null) return <Box style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}><k.Ic name="adapt" size={Math.round(size * 0.5)} /></Box>;
   return <k.Ring value={load} size={size} scope="load" text={load > 9.99 ? '>999%' : pct(load)} color={level === 'ok' ? k.c.accent : k.c.warn} />;
 };
-const freeText = m => (!m.next ? 'All done.' : `No tasks today. Next: ${m.next.title}, ${m.next.day}`);
+const freeText = m => (!m.next ? 'All done.' : `No tasks today. Next: ${m.next.phase || m.next.title}, ${m.next.day}`);
 
 // Cards that scroll together with the tasks, for sizes where they cannot all stay in place.
 const Card = ({ k, m, height, gap = 0, children, style = {} }) => (
@@ -280,7 +285,7 @@ function Medium({ k, m, w, h }) {
   const list = {
     progress: () => <Box style={{ ...k.card, ...wide, height: room, padding: 4 }}>
       <Scroll k={k} m={m} items={tasks} line={line} height={room - 8} empty={freeText(m)} before={m.exam ? [<ExamTop key="exam" k={k} m={m} w={w} height={room >= 100 ? 66 : 30} />] : []}>
-        {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} times={w >= 390} link={open('progress', m.tab)} />}
+        {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} link={open('progress', m.tab)} />}
       </Scroll>
     </Box>,
     countdown: () => <Exams k={k} m={m} items={m.exams} height={room} />,
@@ -331,7 +336,7 @@ function Progress({ k, m, w, h }) {
   const tabs = [['past', 'clock', 'Past'], ['today', 'calendar', 'Today'], ['overall', 'chart', 'Overall']];
   const bar = Math.max(40, Math.floor(w - 28 - on.ring - 14 - 4));
   const list = m.tab === 'overall' ? m.groups : m.tasks, items = m.tab === 'overall' || list.length <= on.rows ? list : openFirst(list), height = Math.floor((on.rows || 0) * LINE);
-  const empty = { past: 'Nothing to catch up on.', overall: 'No subjects in this plan.' }[m.tab] || (m.next?.late ? `Nothing new today. Catch up on ${m.next.title}` : freeText(m));
+  const empty = { past: 'Nothing to catch up on.', overall: 'No subjects in this plan.' }[m.tab] || (m.next?.late ? `Nothing new today. Catch up on ${m.next.phase || m.next.title}` : freeText(m));
   const line = m.tab === 'overall' ? g => (
     <Box key={g.name} {...open('progress', m.tab)} style={{ ...row, ...wide, height: LINE, paddingHorizontal: 10 }}>
       <k.T text={g.name} size={13} weight={500} style={{ width: 0, flex: 1 }} />

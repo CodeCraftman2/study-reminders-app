@@ -329,4 +329,24 @@ assert.equal(review(3, 'Math'), local);
 assert.equal(review(3, 'Science', { 'id:r': T }), local);
 assert.equal(upcomingExams(review(9), {}, T)[0].review, '2027-01-10');
 
+/* Widget labels keep the phase and task, including after a tick. */
+const phased = buildFromTable(parseCSV(`task_id,date,start_local,phase,topic,activity
+p1,2027-01-01,07:30,Foundation,07:30–08:30 · Fractions,study
+p2,2027-01-01,10:00,Revision,Decimals,test
+p3,2027-01-03,10:00,,Paper,exam`), 'phased');
+const phaseView = wm({ plan: phased, today: T, now: '07:00' });
+assert.deepEqual([phaseView.next.title, phaseView.next.phase, phaseView.next.time], ['Fractions', 'Foundation', '07:30']);
+assert.equal(phaseView.examTasks[0].phase, 'Foundation');
+const focusStep = phaseView.adapt.rows.find(r => r.kind === 'next');
+assert.equal(focusStep.title, 'Fractions');
+assert.match(focusStep.why, /^Foundation/);
+assert.doesNotMatch(focusStep.why, /07:30/);
+const afterTick = wm({ plan: phased, today: T, done: { 'id:p1': T } });
+assert.deepEqual(afterTick.today.map(t => [t.title, t.phase, t.done]), [['Fractions', 'Foundation', true], ['Test: Decimals', 'Revision', false]]);
+assert.equal(afterTick.next.phase, 'Revision');
+const grid = buildFromTable(parseCSV('Date,Phase,Morning\n2027-01-01,Week 1,09:00 - Algebra'), 'grid');
+assert.equal(wm({ plan: grid, today: T }).next.title, 'Algebra');
+assert.equal(wm({ plan: grid, today: T }).next.phase, 'Week 1');
+assert.equal(wm().next.phase, '');
+
 console.log('all checks passed');

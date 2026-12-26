@@ -1,7 +1,12 @@
 // Everything the home screen widget shows, worked out from what the app saved. Pure JavaScript.
-import { itemKey, isExamItem, nice, progressStats } from '../parse';
+import { cleanText, itemKey, isExamItem, nice, progressStats } from '../parse';
 import { planFacts, currentAlerts, alertText, topicOf, upcomingExams, adaptive } from '../planState';
 import { groupScores } from '../planCheck';
+
+// Keep the scheduled time for sorting and reminders, never as the task label.
+const clock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[ap]\.?m\.?)?`;
+const prefix = new RegExp('^' + clock + '(?:\\s*(?:[-–—]|to)\\s*' + clock + ')?(?:[\\s:|·–—-]+|$)', 'i');
+const taskName = text => text.replace(prefix, '').trim();
 
 const share = (done, total) => (total ? done / total : 0);
 
@@ -10,7 +15,12 @@ export function widgetModel({ plan, done = {}, check = {}, opts = {}, today, now
   if (!plan?.items?.length) return { empty: true };
   const st = progressStats(plan, done, today);
   const time = it => it.time || plan.slots[it.slot]?.time || '';
-  const row = it => ({ key: itemKey(it), title: it.activity === 'test' ? `Test: ${topicOf(it)}` : topicOf(it), time: time(it), date: it.date, done: !!done[itemKey(it)], test: it.activity === 'test' });
+  const row = it => {
+    const phase = cleanText(it.phase);
+    const topic = taskName(topicOf(it) || cleanText(it.text)) || phase || plan.slots[it.slot]?.short || 'Study';
+    const title = it.activity === 'test' ? 'Test: ' + topic : topic;
+    return { key: itemKey(it), title, phase, time: time(it), date: it.date, done: !!done[itemKey(it)], test: it.activity === 'test' };
+  };
   const work = plan.items.filter(it => !isExamItem(it)).sort((a, b) => a.date.localeCompare(b.date) || time(a).localeCompare(time(b)));
   const count = list => ({ done: list.filter(it => done[itemKey(it)]).length, total: list.length });
   const mine = work.filter(it => it.date === today), past = work.filter(it => it.date < today);
@@ -28,6 +38,15 @@ export function widgetModel({ plan, done = {}, check = {}, opts = {}, today, now
   const hoursPerDay = opts.hoursConfirmed ? opts.hoursPerDay : null;
   // Tests waiting for a score are left out: the task list already shows them.
   const alert = currentAlerts({ plan, done, check, hoursPerDay, today, facts }).open.find(a => a.level !== 'info');
+  const adapt = adaptive({ plan, done, check, hoursPerDay, today, now, facts });
+  const byKey = new Map(work.map(it => [itemKey(it), it]));
+  adapt.rows = adapt.rows.map(step => {
+    const it = byKey.get(step.key);
+    if (!it) return step;
+    const task = row(it);
+    const why = step.kind === 'next' ? (it.moveReason || (it.date === today ? 'Next today' : nice(it.date))) : step.why;
+    return { ...step, title: task.title, why: [task.phase, why].filter(Boolean).join(' · ') };
+  });
   const groups = st.subjects.length ? st.subjects : st.examGroups;
   const head = {
     today: c.today.total ? [`Day ${st.daysSoFar} / ${st.studyDays}`, `${c.today.done} / ${c.today.total} tasks complete`] : ['No tasks today', `${c.overall.done} / ${c.overall.total} of the plan done`],
@@ -43,7 +62,7 @@ export function widgetModel({ plan, done = {}, check = {}, opts = {}, today, now
     late: [...missed].reverse().map(row),
     exams: exams.map(e => ({ ...e, left: e.left.length })),
     examTasks: near ? [...near.left].sort((a, b) => a.date.localeCompare(b.date) || time(a).localeCompare(time(b))).map(row) : [],
-    adapt: adaptive({ plan, done, check, hoursPerDay, today, now, facts }),
+    adapt,
     // Layouts without tabs always show this, whatever tab was chosen at a larger size.
     compact: c.today.total ? { share: c.today.share, scope: 'today' } : { share: c.overall.share, scope: 'plan' },
     next: show && { ...row(show), day: show.date === today ? '' : nice(show.date), late, others: late ? missed.length - 1 : 0 },

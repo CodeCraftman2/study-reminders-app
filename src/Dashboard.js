@@ -186,14 +186,19 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
     const first = new Date(st.days[0].date + 'T00:00'), last = new Date(st.days[st.days.length - 1].date + 'T00:00');
     const start = new Date(first); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
     const byDate = Object.fromEntries(st.days.map(d => [d.date, d]));
-    const out = [];
+    // Only weeks with something planned: a far-off exam must not push the task list down by a year of blank rows.
+    const out = []; let empty = 0, month = '';
     for (let d = new Date(start); d <= last; ) {
       const wk = [];
       for (let i = 0; i < 7; i++, d.setDate(d.getDate() + 1)) {
         const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         wk.push({ key, n: d.getDate(), day: byDate[key] });
       }
-      out.push(wk);
+      const first = wk.find(x => x.day);
+      if (!first) { empty++; continue; }
+      const m = `${nice(first.key).split(' ')[2]} ${first.key.slice(0, 4)}`;
+      out.push({ key: wk[0].key, days: wk, gap: empty, month: m !== month ? m : '' });
+      month = m; empty = 0;
     }
     return out;
   }, [st.days]);
@@ -237,9 +242,12 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
       <Glass style={s.card}>
         <Head icon="calendar" title="Daily progress" s={s} c={c} />
         <View style={s.weekRow}>{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <Text key={i} style={s.wd}>{d}</Text>)}</View>
-        {weeks.map((wk, wi) => (
-          <View key={wi} style={s.weekRow}>
-            {wk.map(cell => {
+        {weeks.map(wk => (
+          <View key={wk.key}>
+          {wk.gap > 0 && <Text style={s.gap}>Nothing planned for {wk.gap} week{wk.gap > 1 ? 's' : ''}</Text>}
+          {!!wk.month && <Text style={s.month}>{wk.month}</Text>}
+          <View style={s.weekRow}>
+            {wk.days.map(cell => {
               const d = cell.day;
               if (!d) return <View key={cell.key} style={s.cellEmpty} />;
               const future = d.date > today, frac = d.total ? d.done / d.total : 0;
@@ -252,6 +260,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
                 </Pressable>
               );
             })}
+          </View>
           </View>
         ))}
         <View style={s.legend}>
@@ -327,6 +336,8 @@ const makeStyles = c => StyleSheet.create(withFonts({
   taskDone: { color: c.faint, textDecorationLine: 'line-through' },
   overdueDate: { color: c.bad, fontSize: 12, fontWeight: '500', marginTop: 6 },
   weekRow: { flexDirection: 'row', gap: 6, marginBottom: 8, paddingTop: 2 },
+  month: { color: c.mute, fontSize: 12, fontWeight: '600', marginTop: 4, marginBottom: 6 },
+  gap: { color: c.faint, fontSize: 12, textAlign: 'center', paddingVertical: 8 },
   wd: { flex: 1, textAlign: 'center', color: c.faint, fontSize: 11, fontWeight: '500' },
   cell: { flex: 1, aspectRatio: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', overflow: 'visible' },
   cellEmpty: { flex: 1, aspectRatio: 1 },

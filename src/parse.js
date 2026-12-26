@@ -291,13 +291,16 @@ export const subjectOf = (text, subjects) => (text.match(/\b[A-Z]{2,6}\b/g) || [
 
 export function progressStats(plan, done, today) {
   const isDone = it => !!done[itemKey(it)];
-  const subjects = detectSubjects(plan.items);
+  // Files with an exam_id say what each task is for. Only guess from capital letters when they do not.
+  const named = plan.items.some(it => it.examId);
+  const subjects = named ? [...new Set(plan.items.filter(it => it.examId && !isExam(it.text)).map(it => it.examId))] : detectSubjects(plan.items);
+  const subjectFor = it => (named ? (subjects.includes(it.examId) ? it.examId : null) : subjectOf(it.text, subjects));
   const byDate = new Map(), bySubject = new Map(subjects.map(s => [s, { name: s, total: 0, done: 0 }])), byPhase = new Map();
   for (const it of plan.items) {
     const d = byDate.get(it.date) || { date: it.date, total: 0, done: 0, exam: false, phase: it.phase, items: [] };
     d.total++; if (isDone(it)) d.done++; if (isExam(it.text)) d.exam = true; d.items.push(it);
     byDate.set(it.date, d);
-    const sub = subjectOf(it.text, subjects);
+    const sub = subjectFor(it);
     if (sub && !isExam(it.text)) { const s = bySubject.get(sub); s.total++; if (isDone(it)) s.done++; }
     if (it.phase) { const p = byPhase.get(it.phase) || { name: it.phase, total: 0, done: 0 }; p.total++; if (isDone(it)) p.done++; byPhase.set(it.phase, p); }
   }
@@ -322,7 +325,7 @@ export function progressStats(plan, done, today) {
     subjects: [...bySubject.values()].filter(s => s.total),
     phases: [...byPhase.values()],
     exams: plan.items.filter(it => isExam(it.text) && it.date >= today).map(it => {
-      const sub = subjectOf(it.text, subjects);
+      const sub = subjectFor(it);
       return { date: it.date, subject: sub || stripEmoji(it.text), daysLeft: daysBetween(today, it.date), prep: sub ? subjectPct(sub) : null };
     }),
   };

@@ -24,7 +24,7 @@ registerHooks({ resolve(spec, ctx, next) {
   return next(spec, ctx);
 } });
 
-const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso } = await import('../src/parse.js');
+const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso, progressStats } = await import('../src/parse.js');
 const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, alerts } = await import('../src/planCheck.js');
 const { planFacts, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
 const { applySchedule, topUp } = await import('../src/scheduler.js');
@@ -74,6 +74,8 @@ assert.deepEqual(p.items.map(itemKey), ['id:t1', 'id:t2', 'id:t3', 'id:t4', 'id:
 const f = planFacts(p, {});
 assert.equal(f.tasks.length, 4); assert.equal(f.exams.length, 2); assert.equal(f.tests.length, 1);
 assert.equal(examLoads(f.tasks, f.exams, T)[0].work, 105);      // the essay belongs to the later exam
+/* subjects come from exam_id, not from capital letters in a topic */
+assert.deepEqual(progressStats(p, {}, T).subjects.map(x => [x.name, x.total]), [['PHY', 3], ['ENG', 1]]);
 /* the bug: two tasks at the same date and time are ticked separately */
 assert.deepEqual(unanswered(p, { 'id:t1': T }, {}, T).map(i => i.topic), ['Waves']);
 

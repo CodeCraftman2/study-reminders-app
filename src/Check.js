@@ -26,7 +26,7 @@ export function alertText(a) {
   return [`No score yet: ${a.topic}`, `This test was planned for ${nice(a.date)}. Take it now, or add your score.`];
 }
 
-const STATES = { ready: 'Ready', almost: 'Almost there', 'not-ready': 'Not ready', untested: 'Not tested' };
+const STATES = { ready: 'Ready', almost: 'Almost there', 'not-ready': 'Not ready', untested: 'Not tested', 'too-few': 'Too few questions' };
 
 export function PlanCheck({ alerts, ask, scores, noTimes, onMore, onScore, onAnswer, onClose, onSetTimes, c }) {
   const s = useMemo(() => makeStyles(c), [c]);
@@ -83,7 +83,7 @@ export function PlanCheck({ alerts, ask, scores, noTimes, onMore, onScore, onAns
 
       <Glass style={s.card}>
         <Head s={s} c={c} icon="score" title="Test scores" />
-        {!groups.length && <Text style={s.body}>Test yourself in any AI chat, then add your score here. A topic is ready after two tests on different days, both above 80%.</Text>}
+        {!groups.length && <Text style={s.body}>Test yourself in any AI chat, then add your score here. A topic is ready after tests on two different days, both above 80%. A test needs at least 5 questions to count.</Text>}
         {shown.map(g => (
           <Pressable key={g.id} style={s.scoreRow} onPress={() => onScore({ topic: g.topic, skill: g.skill })} accessibilityLabel={`Add a score for ${g.topic}`}>
             <View style={{ flex: 1 }}><Text style={s.text}>{g.topic}</Text><Text style={s.muted}>{g.skill} · {nice(g.last.date)}</Text></View>
@@ -151,16 +151,19 @@ const number = t => (/^\d+([.,]\d+)?$/.test(t.trim()) ? Number(t.trim().replace(
 
 export function ScoreSheet({ open, onClose, onSave, c }) {
   const s = useMemo(() => makeStyles(c), [c]);
-  const [f, setF] = useState({ topic: '', skill: 'General', marks: '', total: '' });
+  const [f, setF] = useState({ topic: '', skill: 'General', marks: '', total: '', questions: '' });
   const [err, setErr] = useState('');
-  useEffect(() => { if (open) { setF({ topic: open.topic || '', skill: open.skill || 'General', marks: '', total: '' }); setErr(''); } }, [open]);
+  useEffect(() => { if (open) { setF({ topic: open.topic || '', skill: open.skill || 'General', marks: '', total: '', questions: '' }); setErr(''); } }, [open]);
   const set = k => v => setF(x => ({ ...x, [k]: v }));
+  const oneTask = f.skill === 'Writing' || f.skill === 'Typing';
   const save = () => {
     const marks = number(f.marks), total = number(f.total);
     if (!f.topic.trim()) return setErr('Write the topic first.');
     if (isNaN(marks) || isNaN(total) || total <= 0) return setErr('Write both numbers, for example 7.5 and 10.');
     if (marks > total) return setErr('Your marks cannot be more than the total.');
-    onSave({ topic: f.topic.trim(), skill: f.skill, marks, total, key: open.key });
+    const questions = oneTask ? null : number(f.questions);
+    if (!oneTask && !(questions >= 1 && Number.isInteger(questions))) return setErr('Write how many questions counted, for example 10.');
+    onSave({ topic: f.topic.trim(), skill: f.skill, marks, total, questions, key: open.key });
   };
   return (
     <Sheet visible={!!open} onClose={onClose} s={s} c={c} icon="score" title="Add a test score"
@@ -170,8 +173,9 @@ export function ScoreSheet({ open, onClose, onSave, c }) {
       {!open?.key && <><Text style={s.label}>Type of test</Text><Pills s={s} value={f.skill} onChange={set('skill')} /></>}
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <View style={{ flex: 1 }}><Text style={s.label}>Your marks</Text><TextInput style={s.input} value={f.marks} onChangeText={set('marks')} keyboardType="decimal-pad" placeholder="7.5" placeholderTextColor={c.faint} accessibilityLabel="Your marks" /></View>
-        <View style={{ flex: 1 }}><Text style={s.label}>Total that counted</Text><TextInput style={s.input} value={f.total} onChangeText={set('total')} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={c.faint} accessibilityLabel="Total marks" /></View>
+        <View style={{ flex: 1 }}><Text style={s.label}>Out of</Text><TextInput style={s.input} value={f.total} onChangeText={set('total')} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={c.faint} accessibilityLabel="Total marks" /></View>
       </View>
+      {!oneTask && <><Text style={s.label}>How many questions counted</Text><TextInput style={s.input} value={f.questions} onChangeText={set('questions')} keyboardType="number-pad" placeholder="10" placeholderTextColor={c.faint} accessibilityLabel="Questions counted" /></>}
       {!!err && <Text style={[s.text, { color: c.bad, marginTop: 10 }]}>{err}</Text>}
     </Sheet>
   );

@@ -48,11 +48,12 @@ export async function ensurePermission() {
 
 const toDate = when => { const [d, t] = when.split('T'); const [y, mo, da] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return new Date(y, mo - 1, da, h, mi); };
 
+const refOf = ev => ev.ref || ev.id;
 const signature = (ev, date) => `${date.getTime()}|${ev.title}|${ev.body}`;
 async function scheduleOne(ev, date) {
   await Notifications.scheduleNotificationAsync({
     identifier: ev.id,
-    content: { title: ev.title, body: ev.body, sound: 'default', priority: Notifications.AndroidNotificationPriority.MAX, data: { id: ev.id, sig: signature(ev, date) } },
+    content: { title: ev.title, body: ev.body, sound: 'default', priority: Notifications.AndroidNotificationPriority.MAX, data: { id: ev.id, ref: refOf(ev), sig: signature(ev, date) } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date, ...triggerChannel() },
   });
 }
@@ -91,20 +92,29 @@ async function sync(done) {
   const quiet = new Date(); quiet.setDate(quiet.getDate() + 2); quiet.setHours(19, 0, 0, 0);
   if (future.some(x => x.d > quiet)) want.push([{ id: 'check-in', title: 'Still on track?', body: 'Two days without opening your plan. Tick what you finished.' }, quiet]);
 
-  const onPhone = await Notifications.getAllScheduledNotificationsAsync();
-  const have = new Map(onPhone.map(n => [n.identifier, n.content?.data?.sig]));
-  const ids = new Set(want.map(([e]) => e.id));
-  const add = want.filter(([e, d]) => have.get(e.id) !== signature(e, d));
-  const drop = [...have.keys()].filter(id => !ids.has(id) && !id.startsWith('test-'));
-  const remove = async () => { for (const id of drop) await Notifications.cancelScheduledNotificationAsync(id); };
+  // `ref` names what a reminder is for (one task's main, early or score reminder), whatever its time.
+  // An old reminder goes only after its own replacement is on the phone.
+  const have = new Map((await Notifications.getAllScheduledNotificationsAsync()).map(n => [n.identifier, n.content?.data || {}]));
+  const ids = new Set(want.map(([e]) => e.id)), refs = new Set(want.map(([e]) => refOf(e)));
+  const add = want.filter(([e, d]) => have.get(e.id)?.sig !== signature(e, d));
+  const old = [...have.keys()].filter(id => !ids.has(id) && !id.startsWith('test-'));
+  const replaced = new Map(); const gone = [];
+  for (const id of old) { const ref = have.get(id).ref; if (ref && refs.has(ref)) replaced.set(ref, [...(replaced.get(ref) || []), id]); else gone.push(id); }
+  const cancel = async list => { for (const id of list) await Notifications.cancelScheduledNotificationAsync(id); };
   const roomForBoth = have.size + add.length <= (Platform.OS === 'ios' ? 64 : 450);
-  if (!roomForBoth) await remove();
+  if (!roomForBoth) await cancel(gone);
   let failed = 0, reason = '';
   for (const [e, d] of add) {
-    try { await scheduleOne(e, d); } catch (err) { failed++; reason = err?.message || String(err); }
+    try { await scheduleOne(e, d); } catch (err) { failed++; reason = err?.message || String(err); continue; }
+    await cancel(replaced.get(refOf(e)) || []);
+    replaced.delete(refOf(e));
   }
-  if (add.length && failed === add.length) throw new Error(`Could not set the new reminders. Your earlier ones are ${roomForBoth ? 'still on' : 'partly removed, so please try again'}. ${reason}`);
-  if (roomForBoth) await remove();
+  if (add.length && failed === add.length) throw new Error(`Could not set the new reminders. ${roomForBoth ? 'Your earlier ones are still on.' : 'Please try again.'} ${reason}`);
+  // Leftovers of finished or removed tasks. Reminders from before version 1.1 have no ref: keep them until all is well.
+  if (roomForBoth) await cancel(gone.filter(id => !failed || have.get(id).ref));
+  // A replacement that was already on the phone (after an interrupted run) still has to clear its old copy.
+  const adding = new Set(add.map(([e]) => refOf(e)));
+  for (const [ref, list] of replaced) if (!adding.has(ref)) await cancel(list);
   return { scheduled: batch.length - failed, failed, total: future.length, lastAt: batch.length ? batch[batch.length - 1].e.when : null };
 }
 

@@ -49,10 +49,15 @@ assert.equal(examLoads([mk(0, 120, { done: true, doneOn: T })], exam, T)[0].time
 
 /* streak and readiness */
 assert.equal(missedStreak([mk(-4, 30, { done: true, doneOn: addDays(T, -4) }), mk(-3, 30), mk(-1, 30)], T), 2);
-const s = (n, marks, total = 10) => ({ date: addDays(T, n), marks, total });
+const s = (n, marks, total = 10, questions = 10) => ({ date: addDays(T, n), marks, total, questions });
 assert.equal(readiness([]), 'untested'); assert.equal(readiness([s(0, 9), s(0, 9)]), 'almost');
 assert.equal(readiness([s(0, 9), s(3, 8.5)]), 'ready'); assert.equal(readiness([s(0, 9), s(3, 8)]), 'almost');
-assert.equal(readiness([s(0, 9), s(3, 4)]), 'not-ready'); assert.equal(readiness([s(0, 4, 4), s(3, 4, 4)]), 'almost');
+assert.equal(readiness([s(0, 9), s(3, 4)]), 'not-ready'); assert.equal(readiness([s(0, 9, 10, 2), s(3, 9, 10, 2)]), 'too-few');            // 10 marks, but only 2 questions
+assert.equal(readiness([s(0, 4, 4, 8), s(3, 4, 4, 8)]), 'ready');                  // 4 marks over 8 questions
+assert.equal(readiness([s(0, 9), s(3, 5), s(3, 9)]), 'almost');                    // a same-day retake does not hide the 5
+assert.equal(readiness([s(0, 9), s(3, 9), s(3, 9)]), 'ready');
+assert.equal(readiness([s(0, 9), s(2, 6), s(3, 9)]), 'almost');
+assert.equal(readiness([s(0, 9, 10, null), s(3, 9, 10, null)], 'Writing'), 'ready');
 
 /* the new one-row-per-task file */
 const csv = `task_id,exam_id,deadline,date,start_local,minutes,topic,skill,activity
@@ -83,7 +88,7 @@ assert.equal(of.tasks[0].minutes, null); assert.equal(of.exams[0].end, true);
 assert.ok(!alerts({ ...of, today: T }).some(a => a.kind === 'load'));
 
 /* alerts */
-const base = { ...f, today: '2027-01-04', scores: [{ topic: 'Optics', skill: 'Objective', date: '2027-01-03', marks: 3, total: 10 }] };
+const base = { ...f, today: '2027-01-04', scores: [{ topic: 'Optics', skill: 'Objective', date: '2027-01-03', marks: 3, total: 10, questions: 10 }] };
 const a = alerts(base);
 assert.deepEqual(a.map(x => x.kind), ['missed-days', 'weak-score', 'score-missing']);
 assert.equal(a[2].prompt, 'Objective');
@@ -120,5 +125,13 @@ await assert.rejects(applySchedule(ev(mkPlan('12:00')), 'x', { 'id:r3': true }),
 assert.ok([...phone.list.keys()].some(k => k.includes('10:00-id:r4')));   // the old reminder is still there
 phone.failOn = null; await topUp({ 'id:r3': true });
 assert.ok([...phone.list.keys()].some(k => k.includes('12:00-id:r4')) && ![...phone.list.keys()].some(k => k.includes('10:00-id:r4')));
+/* one replacement works and another fails: each task keeps exactly one reminder */
+const both = t => withKeys({ slots: [{ label: 'Main', short: 'Main', time: t, on: true }], items: [3, 4].map((n, id) => ({ id, tid: `r${n}`, date: far(n), slot: 0, text: `Task ${n}`, on: true })) });
+await applySchedule(ev(both('08:00')), 'x', {});
+phone.failOn = id => id.includes('r4');
+res = await applySchedule(ev(both('09:00')), 'x', {});
+const ofTask = k => [...phone.list.keys()].filter(id => id.includes(k)).map(id => id.match(/\d\d:\d\d/)[0]);
+assert.equal(res.failed, 1); assert.deepEqual(ofTask('r3'), ['09:00']); assert.deepEqual(ofTask('r4'), ['08:00']);
+phone.failOn = null; await topUp({}); assert.deepEqual(ofTask('r4'), ['09:00']);
 await Promise.all([topUp({}), topUp({ 'id:r3': true })]); assert.equal([...phone.list.keys()].filter(k => k.includes('r3')).length, 0);
 console.log('all checks passed');

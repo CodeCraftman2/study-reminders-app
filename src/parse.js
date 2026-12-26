@@ -253,16 +253,16 @@ export function buildEvents(plan, { preMin = 10, brief = true, briefTime = '07:3
     const t = it.time || s.time; const name = stripEmoji(s.short) || 'Task';
     const exam = isExam(it.text);
     const body = cleanText(it.text);
-    events.push({ id: `${it.date}-${t}-${itemKey(it)}`, key: itemKey(it), slot: it.slot, date: it.date, time: t, icon: exam ? '📝' : firstEmoji(s.short),
+    events.push({ id: `${it.date}-${t}-${itemKey(it)}`, ref: `main|${itemKey(it)}`, key: itemKey(it), slot: it.slot, date: it.date, time: t, icon: exam ? '📝' : firstEmoji(s.short),
       title: `${exam ? 'EXAM DAY · ' : ''}${name} · ${t}`, body });
     if (preMin > 0) {
       const pt = addMinutes(t, -preMin);
       const pdate = pt > t ? iso(new Date(new Date(it.date + 'T00:00').getTime() - 864e5)) : it.date;
-      events.push({ id: `${it.date}-${t}-${itemKey(it)}-pre`, key: itemKey(it), date: pdate, time: pt, icon: '⏰', title: `In ${preMin} min: ${name}`, body });
+      events.push({ id: `${it.date}-${t}-${itemKey(it)}-pre`, ref: `pre|${itemKey(it)}`, key: itemKey(it), date: pdate, time: pt, icon: '⏰', title: `In ${preMin} min: ${name}`, body });
     }
     if (it.activity === 'test') {
       const next = iso(new Date(new Date(it.date + 'T12:00').getTime() + 864e5));
-      events.push({ id: `${next}-${itemKey(it)}-score`, key: scoreKey(it), date: next, time: briefTime, icon: '', title: 'How did the test go?', body: `Add your score for ${cleanText(it.topic)}` });
+      events.push({ id: `${next}-${itemKey(it)}-score`, ref: `score|${itemKey(it)}`, key: scoreKey(it), date: next, time: briefTime, icon: '', title: 'How did the test go?', body: `Add your score for ${cleanText(it.topic)}` });
     }
     (byDate[it.date] ||= []).push(`${t} ${name}: ${body}`);
   }

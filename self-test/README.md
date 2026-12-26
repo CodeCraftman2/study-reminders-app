@@ -15,7 +15,7 @@ This page has the general prompt. See also:
 3. Answer from memory, with your notes closed.
 4. Keep the latest `RESULT` line (the revised one, if there is one) for the app and the `ASKED BEFORE` list for your next test on this topic.
 
-In the app, tap "Add score" and type the two numbers from the `RESULT` line, for example 7.5 and 10.
+In the app, tap "Add score" and type your marks, the total and the number of questions from the `RESULT` line.
 
 ## The prompt
 
@@ -57,7 +57,7 @@ TEST ME
 
 AT THE END, finish any open re-checks first. If I report a question after the result, re-check it
 and give a new RESULT line marked "REVISED". Give me exactly this:
-RESULT | General | <topic> | <today's date> | <marks>/<questions counted> | <percent>%
+RESULT | General | <topic> | <today's date> | <marks>/<questions counted> | <percent>% | <questions counted> questions
 WEAK POINTS: up to three things to study again
 REMOVED: how many questions were left out of the score, and why
 ASKED BEFORE: my old list plus one short line for each question from today

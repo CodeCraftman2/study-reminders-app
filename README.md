@@ -36,7 +36,8 @@ The app compares the work left with your study time before each exam:
 | above 100% | the work no longer fits |
 
 It also speaks up after two missed days in a row, a score below 50%, or a test with no score. A closed alert comes back only when the situation changes.
-A topic is "Ready" after its last two tests, on different days, were both above 80%. These limits are design choices, not proven formulas; they are in `src/planCheck.js`.
+A topic is "Ready" when its last two test days were both above 80%. If you take several tests in one day, the lowest counts.
+A test needs at least 5 questions to count (writing and typing need no question count). These limits are design choices, not proven formulas; they are in `src/planCheck.js`.
 
 The check runs when the app is open. If you do not open it for two days, a reminder asks you to.
 PDF files need internet to be read. CSV and Excel files do not.

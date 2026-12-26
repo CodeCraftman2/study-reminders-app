@@ -192,7 +192,7 @@ export default function App() {
       } else {
         const r = await applySchedule(events, plan.source, doneRef.current);
         await refreshStatus(r);
-        alert('Reminders are on', r.web ? 'Open this app on your phone to get notifications.' : `${r.scheduled} reminders are scheduled on this phone.`);
+        alert('Reminders are on', r.web ? 'Open this app on your phone to get notifications.' : `${r.scheduled} reminders are scheduled on this phone.${r.failed ? ` ${r.failed} could not be set. The app tries again the next time you open it.` : ''}`);
       }
     } catch (e) { alert('Could not schedule', e.message); }
     setBusy(false);

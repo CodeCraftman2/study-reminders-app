@@ -9,7 +9,7 @@ export const LIMITS = {
   missedDays: 2,        // days in a row with planned work and nothing done
   weakScore: 0.5,
   strongScore: 0.8,
-  minQuestions: 5,      // a test with fewer never means "ready" (not used for Writing)
+  minQuestions: 5,      // a test with fewer questions is too small to judge by
 };
 
 const DAY = 86400000;
@@ -56,15 +56,22 @@ export function missedStreak(tasks, today) {
   return n;
 }
 
-// results: [{ date, marks, total }] for one topic and one skill
+// Marks and the number of questions are separate: 2 questions can be worth 10 marks.
+// Writing and typing are one long task, so they need no question count.
+const ONE_TASK = ['Writing', 'Typing'];
+export const isValidTest = (r, skill, limits = LIMITS) => r.total > 0 && r.marks >= 0 && r.marks <= r.total && (ONE_TASK.includes(skill) || r.questions >= limits.minQuestions);
+
+// results: [{ date, marks, total, questions }] for one topic and one skill. Ready = the last two test days
+// were both strong. With several tests on one day, the lowest counts, so a quick retake cannot hide a weak one.
 export function readiness(results, skill = 'General', limits = LIMITS) {
-  const ok = results.filter(r => r.total > 0 && r.marks >= 0 && r.marks <= r.total).map((r, i) => ({ ...r, i })).sort((a, b) => byDate(a, b) || a.i - b.i);
-  if (!ok.length) return 'untested';
-  const last = ok[ok.length - 1];
-  if (last.marks / last.total < limits.weakScore) return 'not-ready';
-  const before = ok.filter(r => r.date < last.date).pop();
-  const strong = r => !!r && r.marks / r.total > limits.strongScore && (skill === 'Writing' || r.total >= limits.minQuestions);
-  return strong(last) && strong(before) ? 'ready' : 'almost';
+  if (!results.length) return 'untested';
+  const valid = results.filter(r => isValidTest(r, skill, limits));
+  if (!valid.length) return 'too-few';
+  const days = new Map();
+  for (const r of valid) days.set(r.date, Math.min(days.get(r.date) ?? 1, r.marks / r.total));
+  const [last, before] = [...days].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(d => d[1]);
+  if (last < limits.weakScore) return 'not-ready';
+  return last > limits.strongScore && before > limits.strongScore ? 'ready' : 'almost';
 }
 
 // Scores grouped by topic and skill, newest activity first.

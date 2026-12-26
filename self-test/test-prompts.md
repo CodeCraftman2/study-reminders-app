@@ -46,7 +46,7 @@ THE TEST
   Right after all: explain why and put it back. Wrong or not sure: leave it out for good.
 
 AT THE END, give me exactly this:
-RESULT | Objective | <topic> | <today's date> | <right answers>/<questions counted> | <percent>%
+RESULT | Objective | <topic> | <today's date> | <right answers>/<questions counted> | <percent>% | <questions counted> questions
 EXAM SCORE: <marks after cuts>/<total valid marks> (for me to see, not for the app)
 SPEED: attempted, right, wrong, and average time per question
 WEAK POINTS: up to three question types to practise, and whether speed or accuracy is the problem
@@ -88,7 +88,7 @@ THE TEST
   Right after all: explain why and put it back. Wrong or not sure: leave it out for good.
 
 AT THE END, finish any open re-checks, then give me exactly this:
-RESULT | <Grammar or Vocabulary> | <topic> | <today's date> | <marks>/<total valid marks> | <percent>%
+RESULT | <Grammar or Vocabulary> | <topic> | <today's date> | <marks>/<total valid marks> | <percent>% | <questions counted> questions
 WEAK POINTS: up to three rules or words to practise
 REMOVED: what was left out of the score, and why
 ASKED BEFORE: my old list plus one short line for each question from today
@@ -127,7 +127,7 @@ THE TEST
 - Accept any wording with the right meaning. Mark each question 1, 0.5 or 0.
 
 AT THE END, finish any open re-checks, then give me exactly this:
-RESULT | Comprehension | <topic> | <today's date> | <marks>/<total valid marks> | <percent>%
+RESULT | Comprehension | <topic> | <today's date> | <marks>/<total valid marks> | <percent>% | <questions counted> questions
 WEAK POINTS: up to three things to practise
 REMOVED: what was left out of the score, and why
 ASKED BEFORE: my old list plus one short line for each passage from today
@@ -165,7 +165,7 @@ THE TEST
 - Mark each question 1, 0.5 or 0. "I don't know" is 0.
 
 AT THE END, finish any open re-checks, then give me exactly this:
-RESULT | Reading | <topic> | <today's date> | <marks>/<total valid marks> | <percent>%
+RESULT | Reading | <topic> | <today's date> | <marks>/<total valid marks> | <percent>% | <questions counted> questions
 WEAK POINTS: up to three things to practise
 REMOVED: what was left out of the score, and why
 ASKED BEFORE: my old list plus one short line for each question from today

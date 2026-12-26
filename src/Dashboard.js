@@ -82,7 +82,7 @@ function summary(plan, done, today) {
 }
 
 const STEP_ICON = { warn: 'warn', next: 'time', test: 'score', late: 'behind' };
-// What to do next and why. It never moves a session: that takes a new timetable.
+// Viewing the dashboard never changes the schedule.
 function Adaptive({ adapt, onRedo, c, s }) {
   const { status, rows } = adapt, tight = ['replan', 'critical'].includes(status.level);
   const steps = rows.filter(r => r.kind !== 'load');
@@ -100,7 +100,7 @@ function Adaptive({ adapt, onRedo, c, s }) {
       {!steps.length && <Text style={s.muted}>Nothing to do now. All done.</Text>}
       {steps.length > 5 && <Text style={s.muted}>and {steps.length - 5} more in the calendar below</Text>}
     </View>
-    <Text style={[s.heroSub, { marginTop: 14 }]}>The app never moves your sessions. To change them, get a new timetable.</Text>
+    <Text style={[s.heroSub, { marginTop: 14 }]}>After you confirm daily study time, marking missed work or saving a score can move a session. Swiping only changes the view.</Text>
     {(tight || rows.some(r => r.kind === 'warn')) && <Pressable onPress={() => onRedo(tight ? `${status.title}. ${status.text}` : rows.filter(r => r.kind === 'warn').map(r => `${r.title}. ${r.why}`).join(' '))} accessibilityRole="button" style={[s.segment, { flex: 0, backgroundColor: c.chip, marginTop: 12, paddingHorizontal: 18 }]}>
       <Text style={s.segmentText}>Get a new timetable</Text>
     </Pressable>}

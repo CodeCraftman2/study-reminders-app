@@ -2,7 +2,7 @@
 
 A phone app that follows your study timetable, reminds you of every task, and tells you when the timetable needs to be redone.
 
-Any AI you like (ChatGPT, Gemini, Claude) makes the timetable and the tests. The app only tracks and reminds. It has no AI inside, and it sends nothing anywhere unless you copy or share it yourself.
+Any AI you like (ChatGPT, Gemini, Claude) makes the timetable and the tests. The app tracks progress, sends reminders and adjusts existing sessions locally. It has no AI inside, and it sends nothing anywhere unless you copy or share it yourself.
 
 ## Install on Android
 1. Open [Releases](https://github.com/CodeCraftman2/study-reminders-app/releases) and download the newest `.apk`. The `.aab` file is for app stores and cannot be installed.
@@ -35,19 +35,28 @@ Medium and large widgets have three views, in this order and round again: **Prog
 | View | Shows |
 |---|---|
 | Progress | progress, streak, exam countdown, today's tasks; the medium size also lists missed ones. Where not everything fits, the exam, the alert and the tasks scroll together |
-| Countdown | days to the nearest exam, tasks left for it, other exams |
+| Countdown | days to the nearest exam, final scheduled review, remaining tasks and other exams |
 | Adaptive | how much of your study time the plan needs, and what to do next and why |
 
 - **On the widget**, tap ‹ or › to change the view, and swipe up or down to scroll its list. Android keeps sideways swipes for changing home screens.
 - **In the app**, swipe left or right on the top card, or tap the view's name.
 - Tapping the widget opens the app on the same view. Changing the view in the app does not change the widget.
 - Each widget remembers its own view and tab, also after you resize it.
-- Swiping never ticks a task or changes the timetable. Adaptive only reads the plan; sessions move only when you upload a new timetable.
+- Swiping never ticks a task or changes the timetable. Opening Adaptive only reads the plan.
 - A list shows up to 30 rows. After a tick the widget is drawn again, so its list may go back to the top.
 
 Sizes with tabs show the tab you chose. Smaller sizes always show today; on a day without tasks the ring says "of plan" and shows the whole plan.
 
 Tap a circle to tick a task without opening the app; its reminders stop too. The widget uses the theme you chose in the app: light, dark, or the same as the phone. It refreshes when something changes in the app, and about every 30 minutes otherwise, so a new day can appear a little after midnight.
+
+## Local timetable adjustments
+
+Confirm your study time on the Plan tab, even if you previously used the two-hour default. Until then, workload estimates are provisional and sessions stay in place.
+
+- Mark unfinished study sessions as missed to try moving them from tomorrow onward, at the original time. Retry missed sessions from Plan if your availability changes.
+- Enter a finalized external score. Below 50%, the app looks for an earlier review around halfway to the next test. Above 80%, it can extend the gap by half when another test follows. A final review on the eve of the exam stays in place.
+- Moves keep 20% of daily study time free and avoid overlaps, exam days and days with unknown session durations. If no suitable slot exists, the original date stays in place. The app adjusts existing sessions and does not generate new test questions.
+- Countdown uses the last scheduled test before the exam as the final review date.
 
 ## What the app tells you
 For each exam, it compares the work left with the study time left:

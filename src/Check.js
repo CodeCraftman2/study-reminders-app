@@ -23,7 +23,7 @@ export function PlanCheck({ alerts, ask, scores, noTimes, onMore, onScore, onAns
       {ask.length > 0 && (
         <Glass style={s.card}>
           <Head s={s} c={c} icon="list" title="Did you do these?" />
-          <Text style={[s.muted, { marginBottom: 6 }]}>They are past their date and not ticked.</Text>
+          <Text style={[s.muted, { marginBottom: 6 }]}>Mark unfinished work as missed to find a new date within your confirmed study time.</Text>
           {ask.slice(0, 4).map(it => (
             <View key={itemKey(it)} style={s.askRow}>
               <View style={{ flex: 1 }}><Text style={s.text}>{topicOf(it)}</Text><Text style={s.muted}>{nice(it.date)}</Text></View>
@@ -211,6 +211,7 @@ export function ScoreSheet({ open, onClose, onSave, topics = [], c }) {
   return (
     <Sheet visible={!!open} onClose={onClose} s={s} c={c} icon="score" title="Add a test score"
       footer={<><Small s={s} label="Cancel" onPress={onClose} /><Small s={s} label="Save" primary onPress={save} /></>}>
+      <Text style={s.muted}>Enter only the final score. With confirmed study time, this can move your next review.</Text>
       {open?.key
         ? <Text style={s.text}>{[f.topic, open.subjectId, f.skill].filter(Boolean).join(' · ')}</Text>
         : <TopicPicker s={s} c={c} topics={topics} value={f.topic} picked={picked} onText={t => { setPicked(null); set('topic')(t); }}

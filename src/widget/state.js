@@ -6,15 +6,17 @@ import { readSaved } from '../store';
 
 export const KEYS = { plan: 'study-reminders/plan', done: 'study-reminders/done', check: 'study-reminders/check', theme: 'study-reminders/theme' };
 const tabKey = id => `study-reminders/widget-tab/${id}`;   // each copy of the widget keeps its own tab
+const viewKey = id => `study-reminders/widget-view/${id}`; // and its own view
 const text = key => AsyncStorage.getItem(key).catch(() => null);
 
 export const chooseTab = (id, tab) => AsyncStorage.setItem(tabKey(id), tab);
-export const forgetWidget = id => AsyncStorage.removeItem(tabKey(id));
+export const chooseView = (id, view) => AsyncStorage.setItem(viewKey(id), view);
+export const forgetWidget = id => Promise.all([tabKey(id), viewKey(id)].map(k => AsyncStorage.removeItem(k)));
 
 export async function widgetState(id, now = new Date()) {
   const [saved, done, check] = await Promise.all([readSaved(KEYS.plan), readSaved(KEYS.done), readSaved(KEYS.check)]);
   return {
-    theme: await text(KEYS.theme) || 'system', tab: await text(tabKey(id)) || 'today',
+    theme: await text(KEYS.theme) || 'system', tab: await text(tabKey(id)) || 'today', view: await text(viewKey(id)) || 'progress',
     plan: saved?.plan && withKeys(saved.plan), opts: saved?.opts || {}, done: done || {}, check: check || {},
     today: iso(now), now: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
   };

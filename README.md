@@ -27,9 +27,23 @@ There is one widget. Press and hold it, then drag its edges; it shows what fits:
 | 1×1 | today's progress |
 | 2×1, 4×1 | the next task |
 | 2×2 | today's tasks |
-| 4×2 | progress, exam countdown, streak |
-| 4×4 | Past, Today and Overall tabs, progress, streak, behind, ready topics, countdown |
-| 4×6 | the same, with the task list and the timetable alert |
+| 4×2 (medium) | one of three views, with a list that scrolls |
+| 4×4 and up (large) | the same views with more detail; Progress adds the Past, Today and Overall tabs, streak, behind and ready topics |
+
+Medium and large widgets have three views, in this order and round again: **Progress ↔ Countdown ↔ Adaptive**.
+
+| View | Shows |
+|---|---|
+| Progress | today's tasks, then missed ones |
+| Countdown | days to the nearest exam, tasks left for it, other exams |
+| Adaptive | how much of your study time the plan needs, and what to do next and why |
+
+- **On the widget**, tap ‹ or › to change the view, and swipe up or down to scroll its list. Android keeps sideways swipes for changing home screens.
+- **In the app**, swipe left or right on the top card, or tap the view's name.
+- Tapping the widget opens the app on the same view. Changing the view in the app does not change the widget.
+- Each widget remembers its own view and tab, also after you resize it.
+- Swiping never ticks a task or changes the timetable. Adaptive only reads the plan; sessions move only when you upload a new timetable.
+- A list shows up to 30 rows. After a tick the widget is drawn again, so its list may go back to the top.
 
 Sizes with tabs show the tab you chose. Smaller sizes always show today; on a day without tasks the ring says "of plan" and shows the whole plan.
 
@@ -94,6 +108,7 @@ In Windows PowerShell, use `npx.cmd` if `npx` is blocked.
 | `src/planCheck.js`, `src/planState.js` | Offline rules, and what goes into the prompts |
 | `src/parse.js` | Reading files, building reminders |
 | `src/scheduler.js` | Phone notifications |
+| `src/views.js` | The three views: their order, swipes and links, shared by the app and the widget |
 | `src/store.js` | Reading saved data safely: a failed read never counts as "nothing saved" |
 | `src/widget/` | Home screen widget: `model.js` (numbers), `layout.js` (drawing), `state.js` (what it reads and saves), `index.js` (taps and updates). Icons: `node scripts/build-widget-icons.mjs` |
 | `self-test/` | The prompts. After editing one, run `node scripts/build-prompts.mjs` |

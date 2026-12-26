@@ -2,7 +2,8 @@
 import { Platform } from 'react-native';
 import { topUp } from '../scheduler';
 import { readSaved } from '../store';
-import { KEYS, widgetState, chooseTab, forgetWidget, tick, onWidgetTick } from './state';
+import { VIEWS } from '../views';
+import { KEYS, widgetState, chooseTab, chooseView, forgetWidget, tick, onWidgetTick } from './state';
 import { widgetModel } from './model';
 import { themed } from './layout';
 
@@ -16,11 +17,12 @@ async function draw(info) {
 }
 
 async function handle({ widgetInfo, widgetAction, clickAction, clickActionData, renderWidget }) {
-  if (widgetAction === 'WIDGET_DELETED') return forgetWidget(widgetInfo.widgetId);
+  if (widgetAction === 'WIDGET_DELETED') { await forgetWidget(widgetInfo.widgetId); return; }
   let done = null;
   try {
     if (widgetAction === 'WIDGET_CLICK' && clickAction === 'TICK' && clickActionData?.key) done = await tick(clickActionData.key);
     if (widgetAction === 'WIDGET_CLICK' && clickAction === 'TAB') await chooseTab(widgetInfo.widgetId, clickActionData.tab);
+    if (widgetAction === 'WIDGET_CLICK' && clickAction === 'VIEW' && VIEWS.includes(clickActionData?.view)) await chooseView(widgetInfo.widgetId, clickActionData.view);
     renderWidget(await draw(widgetInfo));
   } catch (e) {
     console.warn('[Study Reminders] widget left as it was:', e?.message);

@@ -2,7 +2,7 @@
 // Run after changing the list: node scripts/build-widget-icons.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 const ICONS = { book: 'book-open', flame: 'flame', trophy: 'trophy', exam: 'graduation-cap', calendar: 'calendar-days', warn: 'triangle-alert', ok: 'circle-check',
-  clock: 'clock', chart: 'chart-no-axes-column', list: 'list-checks', behind: 'hourglass', star: 'star', next: 'chevron-right', pencil: 'pencil', upload: 'file-up' };
+  clock: 'clock', chart: 'chart-no-axes-column', list: 'list-checks', behind: 'hourglass', star: 'star', next: 'chevron-right', prev: 'chevron-left', adapt: 'compass', pencil: 'pencil', upload: 'file-up' };
 const out = {};
 for (const [name, file] of Object.entries(ICONS)) {
   // Read as text: importing an icon would pull in React Native.

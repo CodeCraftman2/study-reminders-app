@@ -6,6 +6,8 @@ import { Glass } from './Glass';
 import { Icon, slotIconName } from './Icons';
 import { withFonts } from './theme';
 import { progressStats, itemKey, isExamItem, nice, cleanText, iso } from './parse';
+import { upcomingExams, adaptive } from './planState';
+import { VIEWS, VIEW_NAMES, stepView, isSwipe, swipeStep } from './views';
 
 const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
 const pct = x => `${Math.round(x * 100)}`;
@@ -71,23 +73,40 @@ const Head = ({ icon, title, s, c, right = undefined }) => (
 
 // Exam rows are calendar milestones, never unfinished study sessions.
 function summary(plan, done, today) {
-  const work = [], exams = [];
-  for (const it of plan.items) {
-    if (!isExamItem(it)) { work.push(it); continue; }
-    if (it.date < today) continue;
-    const name = cleanText(it.topic || it.text).replace(/^EXAM\s*[:–-]?\s*/i, '') || 'Exam';
-    const days = Math.round((Date.parse(it.date + 'T00:00Z') - Date.parse(today + 'T00:00Z')) / 86400000);
-    exams.push({ key: itemKey(it), name, date: it.date, time: it.time || '', days });
-  }
-  exams.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+  const work = plan.items.filter(it => !isExamItem(it)), exams = upcomingExams(plan, done, today);
   const finished = work.filter(it => done[itemKey(it)]).length;
   const daily = work.filter(it => it.date === today);
   return { exams, finished, total: work.length, todayTotal: daily.length,
     todayDone: daily.filter(it => done[itemKey(it)]).length };
 }
 
-function Overview({ data, c, s }) {
-  const [page, setPage] = useState(0);
+const STEP_ICON = { warn: 'warn', next: 'time', test: 'score', late: 'behind' };
+// What to do next and why. It never moves a session: that takes a new timetable.
+function Adaptive({ adapt, onRedo, c, s }) {
+  const { status, rows } = adapt, tight = ['replan', 'critical'].includes(status.level);
+  const steps = rows.filter(r => r.kind !== 'load');
+  return <View style={s.overview}>
+    <Text style={s.eyebrow}>What to do next</Text>
+    {status.load != null && <Text style={[s.gaugeNum, { color: tight ? c.bad : c.accent }]}>{status.load > 9.99 ? '>999' : pct(status.load)}<Text style={s.gaugeUnit}>%</Text></Text>}
+    {status.load != null && <Text style={s.muted}>of your study time is needed</Text>}
+    <Text style={s.focusTitle}>{status.title}</Text>
+    <Text style={s.heroSub}>{status.text}</Text>
+    <View style={s.steps}>
+      {steps.slice(0, 5).map(r => <View key={r.id} style={s.step}>
+        <Icon name={STEP_ICON[r.kind]} size={18} color={r.kind === 'warn' || r.kind === 'late' ? c.bad : c.accent} />
+        <View style={{ flex: 1 }}><Text style={s.stepTitle}>{r.title}</Text><Text style={s.muted}>{r.why}</Text></View>
+      </View>)}
+      {!steps.length && <Text style={s.muted}>Nothing to do now. All done.</Text>}
+      {steps.length > 5 && <Text style={s.muted}>and {steps.length - 5} more in the calendar below</Text>}
+    </View>
+    <Text style={[s.heroSub, { marginTop: 14 }]}>The app never moves your sessions. To change them, get a new timetable.</Text>
+    {(tight || rows.some(r => r.kind === 'warn')) && <Pressable onPress={() => onRedo(tight ? `${status.title}. ${status.text}` : rows.filter(r => r.kind === 'warn').map(r => `${r.title}. ${r.why}`).join(' '))} accessibilityRole="button" style={[s.segment, { flex: 0, backgroundColor: c.chip, marginTop: 12, paddingHorizontal: 18 }]}>
+      <Text style={s.segmentText}>Get a new timetable</Text>
+    </Pressable>}
+  </View>;
+}
+
+function Overview({ data, adapt, view, onView, onRedo, c, s }) {
   const [index, setIndex] = useState(0);
   const { exams, finished, total, todayDone, todayTotal } = data;
   const pos = Math.min(index, Math.max(0, exams.length - 1));
@@ -108,26 +127,40 @@ function Overview({ data, c, s }) {
     const animation = Animated.timing(fade, { toValue: 1, duration: 190, useNativeDriver: true });
     animation.start();
     return () => animation.stop();
-  }, [page, pos, fade]);
-  const swipe = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 16 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
-    onPanResponderRelease: (_, g) => {
-      if (Math.abs(g.dx) < 42) return;
-      if (page && exams.length > 1) move(g.dx < 0 ? 1 : -1);
-      else setPage(g.dx < 0 ? 1 : 0);
-    },
-  });
+  }, [view, pos, fade]);
+  // One responder for the life of the card, and each swipe is measured from its own first touch.
+  // A new responder on every redraw would mix in where the last swipe ended.
+  const latest = React.useRef(null);
+  latest.current = { view, onView };
+  const swipe = React.useRef(null);
+  if (!swipe.current) {
+    let x = 0, y = 0;
+    const moved = e => ({ dx: e.nativeEvent.pageX - x, dy: e.nativeEvent.pageY - y });
+    swipe.current = PanResponder.create({
+      onStartShouldSetPanResponderCapture: e => { x = e.nativeEvent.pageX; y = e.nativeEvent.pageY; return false; },
+      // Taking over the touch cancels any button under the finger, so a swipe never presses one.
+      onMoveShouldSetPanResponder: (e, g) => g.numberActiveTouches === 1 && isSwipe(moved(e)),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: e => {
+        const by = swipeStep(moved(e));
+        if (!by) return;
+        const to = stepView(latest.current.view, by);
+        latest.current.onView(to);
+        AccessibilityInfo.announceForAccessibility(`${VIEW_NAMES[to]}, view ${VIEWS.indexOf(to) + 1} of ${VIEWS.length}`);
+      },
+    });
+  }
   return <Glass style={s.card} radius={28}>
     <View style={s.switcher} accessibilityRole="tablist">
-      {['Progress', 'Countdown'].map((label, i) =>
-        <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: page === i }}
-          onPress={() => setPage(i)} style={[s.segment, page === i && { backgroundColor: c.accent }]}>
-          <Text style={[s.segmentText, { color: page === i ? c.onAccent : c.ink }]}>{label}</Text>
+      {VIEWS.map(v =>
+        <Pressable key={v} accessibilityRole="tab" accessibilityState={{ selected: view === v }}
+          onPress={() => onView(v)} style={[s.segment, view === v && { backgroundColor: c.accent }]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[s.segmentText, { color: view === v ? c.onAccent : c.ink }]}>{VIEW_NAMES[v]}</Text>
         </Pressable>)}
     </View>
-    <Animated.View {...swipe.panHandlers} style={{ opacity: fade, transform: [{ perspective: 800 },
+    <Animated.View {...swipe.current.panHandlers} style={{ opacity: fade, transform: [{ perspective: 800 },
       { rotateX: fade.interpolate({ inputRange: [0, 1], outputRange: ['-8deg', '0deg'] }) }] }}>
-      {!page ? <View style={s.overview}>
+      {view === 'progress' ? <View style={s.overview}>
         <Text style={s.eyebrow}>Study tasks · full plan</Text>
         {total ? <Gauge value={finished / total} c={c} s={s} width={210} /> : null}
         <Text style={s.heroSub}>{total ? finished + ' of ' + total + ' complete' : 'No study tasks in this plan'}</Text>
@@ -138,17 +171,17 @@ function Overview({ data, c, s }) {
           accessibilityLabel="Study tasks completed today" accessibilityValue={{ min: 0, max: todayTotal, now: todayDone }}>
           <View style={[s.fill, { width: (100 * todayDone / todayTotal) + '%' }]} />
         </View>}
-        {e && <Pressable onPress={() => setPage(1)} accessibilityRole="button" style={s.shortcut}>
+        {e && <Pressable onPress={() => onView('countdown')} accessibilityRole="button" style={s.shortcut}>
           <Icon name="exam" size={18} color={c.accent} />
           <Text numberOfLines={2} style={s.h2}>{exams[0].name}</Text>
           <Text style={s.examName}>{exams[0].days ? exams[0].days + 'd  ›' : 'Today  ›'}</Text>
         </Pressable>}
-      </View> : e ? <View style={s.overview} accessibilityLiveRegion="polite">
+      </View> : view === 'adaptive' ? <Adaptive adapt={adapt} onRedo={onRedo} c={c} s={s} /> : e ? <View style={s.overview} accessibilityLiveRegion="polite">
         <Text style={s.eyebrow}>Exam {pos + 1} of {exams.length}</Text>
         <Text style={[s.gaugeNum, { color: c.accent }]}>{e.days || 'Today'}</Text>
         {e.days > 0 && <Text style={s.muted}>{e.days === 1 ? 'day left' : 'days left'}</Text>}
         <Text style={s.focusTitle}>{e.name}</Text>
-        <Text style={s.heroSub}>{nice(e.date)} · {e.date.slice(0,4)}{e.time ? ' · ' + e.time : ''}</Text>
+        <Text style={s.heroSub}>{nice(e.date)} · {e.date.slice(0,4)}{e.time ? ' · ' + e.time : ''}{e.total ? ` · ${e.left.length} of ${e.total} tasks left` : ''}</Text>
         {exams.length > 1 && <View style={s.daily}>
           {[-1, 1].map(step => <Pressable key={step} onPress={() => move(step)} accessibilityRole="button"
             style={[s.segment, { backgroundColor: c.chip }]}>
@@ -157,10 +190,13 @@ function Overview({ data, c, s }) {
         </View>}
       </View> : <Text style={[s.heroSub, { paddingVertical: 32 }]}>No upcoming exams in this plan.</Text>}
     </Animated.View>
+    <View style={s.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {VIEWS.map(v => <View key={v} style={[s.dot, view === v && { width: 18, backgroundColor: c.accent }]} />)}
+    </View>
   </Glass>;
 }
 
-export default function Dashboard({ plan, done, onToggle, today: initialDate, c, check }) {
+export default function Dashboard({ plan, done, onToggle, today: initialDate, c, check, scores, hoursPerDay, view, onView, onRedo }) {
   const [today, setToday] = useState(initialDate);
   React.useEffect(() => {
     let timer;
@@ -176,6 +212,8 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
     return () => { clearTimeout(timer); sub.remove(); };
   }, [initialDate]);
   const data = useMemo(() => summary(plan, done, today), [plan, done, today]);
+  const now = new Date(), clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const adapt = useMemo(() => adaptive({ plan, done, check: scores, hoursPerDay, today, now: clock }), [plan, done, scores, hoursPerDay, today, clock]);
   const s = useMemo(() => makeStyles(c), [c]);
   const st = useMemo(() => progressStats(plan, done, today), [plan, done, today]);
   const [sel, setSel] = useState(today);
@@ -209,7 +247,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
 
   return (
     <View>
-      <Overview data={data} c={c} s={s} />
+      <Overview data={data} adapt={adapt} view={view} onView={onView} onRedo={onRedo} c={c} s={s} />
 
       {check}
 
@@ -314,6 +352,11 @@ const makeStyles = c => StyleSheet.create(withFonts({
   switcher: { flexDirection: 'row', backgroundColor: c.chip, padding: 4, borderRadius: 20, marginBottom: 16 },
   segment: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 16, paddingHorizontal: 4 },
   segmentText: { fontSize: 14, fontWeight: '600', color: c.ink },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 16 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.track },
+  steps: { alignSelf: 'stretch', marginTop: 16, gap: 12 },
+  step: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stepTitle: { color: c.ink, fontSize: 14, fontWeight: '500' },
   daily: { flexDirection: 'row', alignItems: 'center', marginTop: 18, alignSelf: 'stretch', gap: 8 },
   dailyTrack: { height: 8, borderRadius: 5, backgroundColor: c.track, overflow: 'hidden', marginTop: 10, alignSelf: 'stretch' },
   shortcut: { flexDirection: 'row', gap: 10, backgroundColor: c.exam, borderRadius: 16, padding: 14, marginTop: 18, alignItems: 'center', alignSelf: 'stretch' },

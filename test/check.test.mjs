@@ -26,12 +26,13 @@ registerHooks({ resolve(spec, ctx, next) {
 
 const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso, progressStats } = await import('../src/parse.js');
 const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, groupScores, alerts } = await import('../src/planCheck.js');
-const { planFacts, planTopics, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
+const { planFacts, planTopics, upcomingExams, adaptive, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
 const { widgetModel } = await import('../src/widget/model.js');
 const { applySchedule, topUp, clearAll } = await import('../src/scheduler.js');
-const { KEYS, tick, widgetState, chooseTab } = await import('../src/widget/state.js');
+const { KEYS, tick, widgetState, chooseTab, chooseView, forgetWidget } = await import('../src/widget/state.js');
 const { createRequests } = await import('../src/requests.js');
 const { readSaved, setAside } = await import('../src/store.js');
+const { VIEWS, stepView, viewLink, viewFromLink, swipeStep } = await import('../src/views.js');
 
 const T = '2027-01-01';
 const mk = (n, minutes, extra = {}) => ({ date: addDays(T, n), minutes, done: false, ...extra });
@@ -260,5 +261,35 @@ const third = q8.start(id => sent.push(id)); await assert.rejects(third, /timed 
 const fourth = q8.start(id => sent.push(id)); assert.equal(q8.settle({ id: sent[2], ok: true, pages: ['late C'] }), false);
 q8.settle({ id: sent[3], ok: false, error: 'not a PDF' }); await assert.rejects(fourth, /not a PDF/);
 await assert.rejects(q8.start(() => { throw new Error('not ready'); }), /not ready/);
+
+/* views: Progress, Countdown, Adaptive and round again, in the app and on the widget */
+assert.deepEqual([stepView('progress', 1), stepView('countdown', 1), stepView('adaptive', 1), stepView('progress', -1), stepView('unknown', 1)], ['countdown', 'adaptive', 'progress', 'adaptive', 'countdown']);
+assert.deepEqual([[-80, 5], [80, 5], [-30, 0], [-80, 60], [5, 90]].map(([dx, dy]) => swipeStep({ dx, dy })), [1, -1, 0, 0, 0]);
+assert.deepEqual(VIEWS.map(v => viewFromLink(viewLink(v))), VIEWS);
+assert.deepEqual([null, '', 'https://x.y/countdown', 'studyreminders://other', 'studyreminders://countdown/x'].map(viewFromLink), Array(5).fill(null));
+
+/* each widget remembers its own view and tab; changing them touches no saved study data */
+const savedBefore = JSON.stringify([phone.store[KEYS.plan], phone.store[KEYS.done], phone.store[KEYS.check]]);
+await chooseView(1, 'countdown'); await chooseView(2, 'adaptive'); await chooseTab(1, 'past');
+assert.deepEqual((await Promise.all([1, 2, 3].map(id => widgetState(id)))).map(w => [w.view, w.tab]), [['countdown', 'past'], ['adaptive', 'overall'], ['progress', 'today']]);
+await chooseView(1, 'progress'); assert.deepEqual([(await widgetState(1)).tab, (await widgetState(2)).view], ['past', 'adaptive']);
+await forgetWidget(1); assert.deepEqual([(await widgetState(1)).tab, (await widgetState(1)).view, (await widgetState(2)).view], ['today', 'progress', 'adaptive']);
+assert.equal(JSON.stringify([phone.store[KEYS.plan], phone.store[KEYS.done], phone.store[KEYS.check]]), savedBefore);
+
+/* Countdown: upcoming exams with the work left for each */
+assert.deepEqual(upcomingExams(run3, { 'id:s2': T }, '2027-01-02').map(e => [e.name, e.days, e.left.length, e.total]), [['Paper 1', 0, 1, 1], ['Paper 2', 1, 1, 2]]);
+assert.deepEqual(upcomingExams(run3, {}, '2027-01-04'), []);
+
+/* Adaptive: next session, then missed work, with reasons. It never changes the plan or the ticks */
+const frozen = JSON.stringify([run3, { 'id:s1': T }]);
+const ad = adaptive({ plan: run3, done: { 'id:s1': T }, check: {}, hoursPerDay: 2, today: '2027-01-04' });
+assert.deepEqual(ad.rows.filter(r => r.key).map(r => [r.kind, r.title]), [['next', 'Three'], ['late', 'Two']]);
+assert.equal(ad.status.title, 'No upcoming exams');
+assert.equal(adaptive({ plan: run3, done: {}, check: {}, hoursPerDay: 2, today: '2027-01-02' }).status.title, 'The plan fits');
+assert.equal(adaptive({ plan: run3, done: {}, check: {}, hoursPerDay: 0.5, today: '2027-01-02' }).status.level, 'critical');
+assert.equal(adaptive({ plan: { ...run3, items: run3.items.map(i => ({ ...i, minutes: null })), slots: run3.slots.map(x => ({ ...x, minutes: null })) }, done: {}, check: {}, hoursPerDay: 2, today: T }).status.title, 'Task times missing');
+const weak = adaptive({ plan: run3, done: {}, check: { scores: [{ topic: 'Three', skill: 'General', marks: 2, total: 10, questions: 10, date: '2027-01-02' }] }, hoursPerDay: 2, today: '2027-01-02' });
+assert.ok(weak.rows.some(r => r.kind === 'warn' && r.title.includes('Three') && r.why.includes('2 out of 10')));
+assert.equal(JSON.stringify([run3, { 'id:s1': T }]), frozen);
 
 console.log('all checks passed');

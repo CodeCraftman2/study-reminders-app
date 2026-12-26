@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { ScrollView, View, Text, Pressable, Switch, StyleSheet, Platform, Alert, Modal, ActivityIndicator, useColorScheme, AppState } from 'react-native';
+import { ScrollView, View, Text, Pressable, Switch, StyleSheet, Platform, Alert, Modal, ActivityIndicator, useColorScheme, AppState, Linking } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as DocumentPicker from 'expo-document-picker';
@@ -13,6 +13,7 @@ import Dashboard, { CheckBox } from './src/Dashboard';
 import { GlassScreen, Glass } from './src/Glass';
 import { DARK, LIGHT, withFonts } from './src/theme';
 import { readSaved, setAside } from './src/store';
+import { viewFromLink } from './src/views';
 import { KEYS, onWidgetTick, refreshWidget, addWidget } from './src/widget';
 import { examLoads, LIMITS } from './src/planCheck';
 import { planFacts, planTopics, unanswered, replacePlan, promptFor, currentAlerts, alertText } from './src/planState';
@@ -74,6 +75,15 @@ export default function App() {
   const [editing, setEditing] = useState(null);   // { kind: 'slot'|'item'|'brief', index, time }
   const [done, setDone] = useState({});           // { [taskKey]: the day it was ticked }
   const [tab, setTab] = useState('plan');
+  const [view, setView] = useState('progress');   // Progress, Countdown or Adaptive. Changing it here does not change the widget.
+  const scroll = useRef(null);
+  // Tapping the widget opens the app on the view the widget shows.
+  useEffect(() => {
+    const go = url => { const v = viewFromLink(url); if (!v) return; setView(v); setTab('progress'); scroll.current?.scrollTo({ y: 0, animated: false }); };
+    Linking.getInitialURL().then(go).catch(() => {});
+    const sub = Linking.addEventListener('url', e => go(e.url));
+    return () => sub.remove();
+  }, []);
   const doneRef = useRef({});
 
   // The day changes at midnight and when the student comes back to an app left open.
@@ -297,8 +307,9 @@ export default function App() {
           </Glass>
         </View>
 
-        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {plan && tab === 'progress' ? <Dashboard plan={plan} done={done} onToggle={toggleDone} today={today} c={c}
+        <ScrollView ref={scroll} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+          {plan && tab === 'progress' ? <Dashboard plan={plan} done={done} onToggle={toggleDone} today={today} c={c} view={view} onView={setView}
+            scores={check} hoursPerDay={opts.hoursPerDay} onRedo={reason => setMore({ prompt: 'timetable', reason })}
             check={<PlanCheck c={c} alerts={openAlerts} ask={asking} scores={check.scores} noTimes={noTimes}
               onMore={(a, reason) => setMore({ ...a, reason })} onScore={setScoring} onAnswer={answer}
               onClose={id => setCheck(k => ({ ...k, closed: [...k.closed, id] }))} onSetTimes={() => setTab('plan')} />} /> : <>

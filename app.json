@@ -2,7 +2,8 @@
   "expo": {
     "name": "Study Reminders",
     "slug": "study-reminders",
-    "version": "1.2.1",
+    "scheme": "studyreminders",
+    "version": "1.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -23,7 +24,7 @@
         "POST_NOTIFICATIONS",
         "VIBRATE"
       ],
-      "versionCode": 7
+      "versionCode": 8
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -48,7 +49,7 @@
             {
               "name": "StudyWidget",
               "label": "Study Reminders",
-              "description": "Today’s tasks, progress and exam countdown. Resize it to see more or less.",
+              "description": "Progress, exam countdown and what to do next. Resize it to see more or less.",
               "minWidth": "40dp",
               "minHeight": "40dp",
               "targetCellWidth": 4,

@@ -1,6 +1,6 @@
 // Connects the saved plan, ticks and scores to the offline checks and the prompts.
 import { itemKey, scoreKey, isExamItem, nice, detectSubjects, subjectOf, stripEmoji, cleanText, SKILLS } from './parse';
-import { addDays, groupScores, alerts, LIMITS } from './planCheck';
+import { addDays, groupScores, alerts, examLoads, LIMITS } from './planCheck';
 import { PROMPTS } from './prompts';
 
 const tag = text => SKILLS.find(s => new RegExp(`\\[${s}\\]`, 'i').test(text));
@@ -135,6 +135,7 @@ const days = n => `${n} day${n === 1 ? '' : 's'}`;
 export function alertText(a) {
   if (a.kind === 'load') {
     const sum = `${hours(a.work)} of work, ${hours(a.time)} left before ${a.exam.end ? a.exam.subject : `${a.exam.subject} (${nice(a.exam.date)})`}.`;
+    if (a.level === 'ok') return ['Your plan fits', sum];
     if (a.level === 'light') return ['Your plan is getting tight', sum];
     if (a.level === 'replan') return ['Time to redo your timetable', `${sum} There is almost no room left for missed work.`];
     return ['The work no longer fits', `${sum} Get a new timetable, or choose what comes first.`];
@@ -151,4 +152,42 @@ export function currentAlerts({ plan, done, check, hoursPerDay, today, facts = p
   const all = alerts({ ...facts, scores: check.scores || [], today, since: plan.importedAt, limits: { ...LIMITS, hoursPerDay } })
     .filter(a => !(a.kind === 'missed-days' && asking));   // ask first, then warn
   return { all, open: all.filter(a => !(check.closed || []).includes(a.id)) };
+}
+
+// Exams still to come, nearest first, with the work left for each.
+export function upcomingExams(plan, done, today) {
+  const work = plan.items.filter(it => !isExamItem(it)), linked = work.some(it => it.examId);
+  return plan.items.filter(it => isExamItem(it) && it.date >= today).map(it => {
+    // Without exam IDs, everything planned up to the exam counts for it.
+    const mine = work.filter(w => (linked && it.examId ? w.examId === it.examId : !linked && w.date <= it.date));
+    return {
+      key: itemKey(it), name: cleanText(it.topic || it.text).replace(/^EXAM\s*[:–-]?\s*/i, '') || 'Exam', date: it.date, time: it.time || '',
+      days: Math.round((Date.parse(it.date) - Date.parse(today)) / 864e5), total: mine.length, left: mine.filter(w => !done[itemKey(w)]),
+    };
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+}
+
+const FIT = { ok: 'The plan fits', light: 'Getting tight', replan: 'Redo your timetable', critical: 'It no longer fits' };
+
+// The Adaptive view: how full the plan is, and what to do next and why. It only reads.
+// Moving sessions is the job of a new timetable, so nothing here changes the plan.
+export function adaptive({ plan, done, check, hoursPerDay, today, now = '00:00', facts = planFacts(plan, done) }) {
+  const timed = facts.tasks.every(t => t.done || t.minutes > 0);
+  const worst = timed ? examLoads(facts.tasks, facts.exams, today, { ...LIMITS, hoursPerDay }).sort((a, b) => (b.load > a.load ? 1 : b.load < a.load ? -1 : 0))[0] : null;
+  const status = worst ? { level: worst.level, load: worst.load, title: FIT[worst.level], text: alertText({ kind: 'load', ...worst })[1] }
+    : timed ? { level: 'none', load: null, title: facts.exams.some(e => e.date === today) ? 'Exam today' : 'No upcoming exams', text: 'There is no later exam to plan for.' }
+      : { level: 'none', load: null, title: 'Task times missing', text: 'Set the minutes for your tasks to see if the plan fits.' };
+
+  const rows = [], used = new Set();
+  const add = r => { if (r.key && used.has(r.key)) return; if (r.key) used.add(r.key); rows.push(r); };
+  const { open } = currentAlerts({ plan, done, check, hoursPerDay, today, facts });
+  for (const a of open.filter(x => x.level !== 'info')) { const [title, why] = alertText(a); add({ id: a.id, kind: a.kind === 'load' ? 'load' : 'warn', title, why }); }
+  const time = it => it.time || plan.slots[it.slot]?.time || '';
+  const work = plan.items.filter(it => !isExamItem(it) && !done[itemKey(it)]).sort((a, b) => a.date.localeCompare(b.date) || time(a).localeCompare(time(b)));
+  const ahead = work.filter(it => it.date >= today);
+  const next = ahead.find(it => it.date === today && time(it) >= now) || ahead[0];
+  if (next) add({ id: 'next', kind: 'next', key: itemKey(next), title: topicOf(next), why: `Next session: ${next.date === today ? 'today' : nice(next.date)}${time(next) ? `, ${time(next)}` : ''}` });
+  for (const a of open.filter(x => x.level === 'info')) add({ id: a.id, kind: 'test', key: a.key, title: a.topic, why: a.kind === 'test-today' ? 'Test planned for today' : `Test from ${nice(a.date)} has no score yet` });
+  for (const it of work.filter(x => x.date < today).reverse()) add({ id: `late|${itemKey(it)}`, kind: 'late', key: itemKey(it), title: topicOf(it), why: `Missed on ${nice(it.date)}` });
+  return { status, rows };
 }

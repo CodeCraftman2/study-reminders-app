@@ -18,6 +18,7 @@ prompt in `README.md`.
 
 ```text
 Topic: {topic}
+Subject: {subject}
 Exam: {exam}, {exam_date} ({days_left} days left)
 Last score: {last_score}
 Level (class / course):
@@ -63,6 +64,7 @@ One prompt, two separate task types. The app fills in which one.
 
 ```text
 Topic: {topic}
+Subject: {subject}
 Exam: {exam}, {exam_date} ({days_left} days left)
 Last score: {last_score}
 Level (class / course):
@@ -101,6 +103,7 @@ If fewer than 5 questions counted, add: "Too few questions, treat this score as 
 
 ```text
 Topic: {topic}
+Subject: {subject}
 Exam: {exam}, {exam_date} ({days_left} days left)
 Last score: {last_score}
 Level (class / course):
@@ -140,6 +143,7 @@ If fewer than 5 questions counted, add: "Too few questions, treat this score as 
 
 ```text
 Topic: {topic}
+Subject: {subject}
 Exam: {exam}, {exam_date} ({days_left} days left)
 Last score: {last_score}
 Level (class / course):
@@ -178,6 +182,7 @@ If fewer than 5 questions counted, add: "Too few questions, treat this score as 
 
 ```text
 Topic: {topic}
+Subject: {subject}
 Exam: {exam}, {exam_date} ({days_left} days left)
 Last score: {last_score}
 Level (class / course):

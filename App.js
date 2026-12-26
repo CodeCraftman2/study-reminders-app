@@ -434,7 +434,7 @@ export default function App() {
         )}
 
         <PromptSheet open={more} c={c} topics={topics} onClose={() => setMore(null)}
-          build={(name, topic = more.topic, key = more.key) => promptFor({ name, topic, reason: more.reason, examId: plan?.items.find(it => (key ? itemKey(it) === key : topic && it.topic === topic))?.examId, plan, done, scores: check.scores, today, hoursPerDay: opts.hoursPerDay })} />
+          build={(name, topic = more.topic, from = null) => promptFor({ name, topic, reason: more.reason, subjectId: from ? from.subjectId : more.subjectId, examId: from ? from.examId : plan?.items.find(it => itemKey(it) === more.key)?.examId, plan, done, scores: check.scores, today, hoursPerDay: opts.hoursPerDay })} />
         <ScoreSheet open={scoring} c={c} topics={topics} onClose={() => setScoring(null)} onSave={addScore} />
         <ImportSheet next={incoming} c={c} finished={plan ? plan.items.filter(it => done[itemKey(it)]).length : 0} warning={incoming ? incomingWarning() : ''} onCancel={() => setIncoming(null)} onUse={useIncoming} />
         <TimeEditor s={s} c={c} editing={editing} onCancel={() => setEditing(null)} onSave={saveEdit} />

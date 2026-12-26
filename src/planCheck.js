@@ -76,10 +76,15 @@ export function readiness(results, skill = 'General', limits = LIMITS) {
 
 // Scores grouped by topic and skill, newest activity first.
 export function groupScores(scores) {
-  const groups = new Map();
+  const groups = new Map(), low = x => (x || '').trim().toLowerCase();
+  // The same topic name in two subjects is two topics. A score saved without a subject joins the only subject it can mean.
+  const known = new Map();
+  for (const r of scores) if (r.subjectId) { const k = `${low(r.topic)}|${r.skill}`; known.set(k, (known.get(k) || new Map()).set(low(r.subjectId), r.subjectId)); }
   for (const r of scores) {
-    const id = `${r.topic.trim().toLowerCase()}|${r.skill}`;
-    const g = groups.get(id) || { id, topic: r.topic, skill: r.skill, results: [] };
+    const k = `${low(r.topic)}|${r.skill}`, options = known.get(k);
+    const subjectId = r.subjectId || (options?.size === 1 ? [...options.values()][0] : '');
+    const id = `${k}|${low(subjectId)}`;
+    const g = groups.get(id) || { id, topic: r.topic, skill: r.skill, subjectId, results: [] };
     g.results.push(r); groups.set(id, g);
   }
   return [...groups.values()].map(g => {
@@ -101,13 +106,13 @@ export function alerts({ tasks, exams, tests = [], scores = [], today, since = '
   const streak = missedStreak(tasks, today);
   if (streak >= limits.missedDays) out.push({ kind: 'missed-days', level: 'warning', days: streak, prompt: 'timetable' });
   for (const g of groupScores(scores)) {
-    if (g.state === 'not-ready' && g.last.date >= since) out.push({ kind: 'weak-score', level: 'warning', topic: g.topic, skill: g.skill, last: g.last, prompt: 'timetable' });
+    if (g.state === 'not-ready' && g.last.date >= since) out.push({ kind: 'weak-score', level: 'warning', topic: g.topic, skill: g.skill, subjectId: g.subjectId, last: g.last, prompt: 'timetable' });
   }
   for (const t of tests) {
-    if (!t.scored && t.date <= today) out.push({ kind: t.date < today ? 'score-missing' : 'test-today', level: 'info', topic: t.topic, skill: t.skill, key: t.key, date: t.date, prompt: t.skill });
+    if (!t.scored && t.date <= today) out.push({ kind: t.date < today ? 'score-missing' : 'test-today', level: 'info', topic: t.topic, skill: t.skill, subjectId: t.subjectId, key: t.key, date: t.date, prompt: t.skill });
   }
   return out.map(a => ({ ...a, id: alertId(a) }));
 }
 
 // Changes only when the situation does, so an alert the student has closed stays closed until then.
-const alertId = a => [a.kind, a.level, a.exam?.subject, a.exam?.date, a.topic, a.skill, a.key, a.last && `${a.last.date} ${a.last.marks}/${a.last.total}`].filter(Boolean).join('|');
+const alertId = a => [a.kind, a.level, a.exam?.subject, a.exam?.date, a.subjectId, a.topic, a.skill, a.key, a.last && `${a.last.date} ${a.last.marks}/${a.last.total}`].filter(Boolean).join('|');

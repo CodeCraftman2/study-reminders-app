@@ -103,7 +103,7 @@ export function buildFromTable(rows, source) {
   return withKeys({ source, slots, items });
 }
 
-// One row per task: task_id, exam_id, deadline, date, start_local, minutes, topic, skill, activity
+// One row per task: task_id, exam_id, subject_id, deadline, date, start_local, minutes, topic, skill, activity
 // (the format the timetable prompt asks for). Returns null when the file is not in this format.
 function buildFromTaskRows(rows, source) {
   const name = c => norm(c).toLowerCase().replace(/[\s-]+/g, '_');
@@ -111,6 +111,9 @@ function buildFromTaskRows(rows, source) {
   if (h < 0) return null;
   const head = rows[h].map(name);
   const at = (r, n) => { const j = head.indexOf(n); return j < 0 ? '' : r[j] ?? ''; };
+  // "Quant" and "QUANT" are one subject: keep the first spelling.
+  const spelled = new Map();
+  const subjectAt = r => { const v = norm(at(r, 'subject_id') || at(r, 'subject')); if (v && !spelled.has(v.toLowerCase())) spelled.set(v.toLowerCase(), v); return v ? spelled.get(v.toLowerCase()) : ''; };
   const slots = [], items = [], bad = [];
   rows.slice(h + 1).forEach((r, i) => {
     if (!r.some(c => norm(c))) return;
@@ -127,7 +130,7 @@ function buildFromTaskRows(rows, source) {
       id: items.length, tid: norm(at(r, 'task_id')), date: iso(d), phase: '', slot, topic, skill, activity,
       text: activity === 'exam' ? `EXAM: ${topic}` : activity === 'test' ? `Test: ${topic}` : topic,
       time: parseTime(at(r, 'start_local')), minutes: min > 0 ? Math.round(min) : null,
-      examId: norm(at(r, 'exam_id')), deadline: due ? iso(due) : '', on: true,
+      examId: norm(at(r, 'exam_id')), subjectId: subjectAt(r), deadline: due ? iso(due) : '', on: true,
     });
   });
   if (!items.length) throw new Error('Found the task columns but no dated tasks in them.');
@@ -291,17 +294,22 @@ export const subjectOf = (text, subjects) => (text.match(/\b[A-Z]{2,6}\b/g) || [
 
 export function progressStats(plan, done, today) {
   const isDone = it => !!done[itemKey(it)];
-  // Files with an exam_id say what each task is for. Only guess from capital letters when they do not.
-  const named = plan.items.some(it => it.examId);
-  const subjects = named ? [...new Set(plan.items.filter(it => it.examId && !isExam(it.text)).map(it => it.examId))] : detectSubjects(plan.items);
-  const subjectFor = it => (named ? (subjects.includes(it.examId) ? it.examId : null) : subjectOf(it.text, subjects));
+  // Subject and exam are separate. Files without a subject_id show progress by exam; only files with neither
+  // get subjects guessed from capital letters.
+  const work = plan.items.filter(it => !isExam(it.text));
+  const list = field => [...new Set(work.map(it => it[field]).filter(Boolean))];
+  const subjectIds = list('subjectId'), examIds = list('examId');
+  const guess = !subjectIds.length && !examIds.length;
+  const subjects = guess ? detectSubjects(plan.items) : subjectIds;
+  const subjectFor = it => (guess ? subjectOf(it.text, subjects) : it.subjectId || null);
+  const count = (field, names) => names.map(name => { const of = work.filter(it => it[field] === name); return { name, total: of.length, done: of.filter(isDone).length }; });
   const byDate = new Map(), bySubject = new Map(subjects.map(s => [s, { name: s, total: 0, done: 0 }])), byPhase = new Map();
   for (const it of plan.items) {
     const d = byDate.get(it.date) || { date: it.date, total: 0, done: 0, exam: false, phase: it.phase, items: [] };
     d.total++; if (isDone(it)) d.done++; if (isExam(it.text)) d.exam = true; d.items.push(it);
     byDate.set(it.date, d);
     const sub = subjectFor(it);
-    if (sub && !isExam(it.text)) { const s = bySubject.get(sub); s.total++; if (isDone(it)) s.done++; }
+    if (sub && bySubject.has(sub) && !isExam(it.text)) { const s = bySubject.get(sub); s.total++; if (isDone(it)) s.done++; }
     if (it.phase) { const p = byPhase.get(it.phase) || { name: it.phase, total: 0, done: 0 }; p.total++; if (isDone(it)) p.done++; byPhase.set(it.phase, p); }
   }
   const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
@@ -323,6 +331,7 @@ export function progressStats(plan, done, today) {
     overdue: plan.items.filter(it => it.date < today && !isDone(it)),
     streak,
     subjects: [...bySubject.values()].filter(s => s.total),
+    examGroups: count('examId', examIds),
     phases: [...byPhase.values()],
     exams: plan.items.filter(it => isExam(it.text) && it.date >= today).map(it => {
       const sub = subjectFor(it);

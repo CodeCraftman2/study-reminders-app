@@ -18,11 +18,11 @@ export function planFacts(plan, done) {
     examId: it.examId, deadline: it.deadline, subject: subjectOf(it.text, subjects) || '',
   }));
   const exams = plan.items.filter(it => isExam(it.text)).map(it => ({
-    examId: it.examId, date: it.date, subject: subjectOf(it.text, subjects) || cleanText(it.topic || stripEmoji(it.text)),
+    examId: it.examId, date: it.date, subject: (!it.examId && subjectOf(it.text, subjects)) || cleanText(it.topic || stripEmoji(it.text)),
   }));
   // A plan with no exam in it still has to fit before its last day ends.
   if (!exams.length && work.length) exams.push({ date: addDays(work.map(i => i.date).sort().pop(), 1), subject: 'the end of your plan', end: true });
-  const tests = plan.items.filter(it => it.activity === 'test').map(it => ({ key: itemKey(it), date: it.date, topic: it.topic, skill: it.skill, scored: !!done[scoreKey(it)] }));
+  const tests = plan.items.filter(it => it.activity === 'test').map(it => ({ key: itemKey(it), date: it.date, topic: it.topic, skill: it.skill, subjectId: it.subjectId, scored: !!done[scoreKey(it)] }));
   return { tasks, exams, tests };
 }
 
@@ -41,7 +41,9 @@ export function replacePlan(oldPlan, newPlan, done, keepFinished) {
   }
   if (keepFinished) {
     const taken = new Set(newPlan.items.map(itemKey));
-    for (const it of oldPlan.items) {
+    for (let it of oldPlan.items) {
+      // Finished work from a file without subjects takes its subject from the new file.
+      if (!it.subjectId) { const twin = newPlan.items.find(n => n.subjectId && n.examId === it.examId && topicOf(n) === topicOf(it)); if (twin) it = { ...it, subjectId: twin.subjectId }; }
       const key = itemKey(it);
       if (!done[key] || next[key]) continue;
       const label = oldPlan.slots[it.slot].label;
@@ -66,13 +68,14 @@ export function planTopics(plan, done, today) {
   const names = {}, codes = detectSubjects(plan.items);
   for (const it of plan.items) if (isExam(it.text) && it.examId) names[it.examId] = cleanText(it.topic);
   const all = new Map(), tested = new Set();
-  const subject = it => (it.examId ? names[it.examId] || it.examId : subjectOf(it.text, codes) || '');
-  const id = it => `${subject(it)}|${topicOf(it).toLowerCase()}`;
+  const exam = it => (it.examId ? names[it.examId] || it.examId : '');
+  const subject = it => it.subjectId || (it.examId ? '' : subjectOf(it.text, codes) || '');
+  const id = it => `${it.examId || ''}|${subject(it)}|${topicOf(it).toLowerCase()}`;
   for (const it of plan.items) if (it.activity === 'test') tested.add(id(it));
   for (const it of plan.items) {
     if (isExam(it.text) || !topicOf(it) || (tested.has(id(it)) && it.activity !== 'test')) continue;
     const k = `${id(it)}|${skillOf(it)}`;
-    const t = all.get(k) || { id: k, subject: subject(it), topic: topicOf(it), skill: skillOf(it), last: '', next: '' };
+    const t = all.get(k) || { id: k, exam: exam(it), examId: it.examId || '', subject: subject(it), subjectId: it.subjectId || '', topic: topicOf(it), skill: skillOf(it), last: '', next: '' };
     if (it.date <= today) t.last = it.date > t.last ? it.date : t.last;
     else if (!t.next || it.date < t.next) t.next = it.date;
     if (it.activity === 'test' && it.date <= today && !done[scoreKey(it)] && (!t.due || it.date < t.due)) { t.due = it.date; t.key = itemKey(it); }
@@ -87,16 +90,16 @@ const pct = r => `${Math.round((r.marks / r.total) * 100)}%`;
 
 // What the outside AI needs to know to make a new timetable.
 export function statusText({ plan, done, scores, today, reason }) {
-  const line = it => [it.tid || itemKey(it), topicOf(it), skillOf(it), it.activity || 'study', it.date, `${minutesOf(it, plan) || '?'} min`].join(' | ');
+  const line = it => [it.tid || itemKey(it), it.examId || '-', it.subjectId || '-', topicOf(it), skillOf(it), it.activity || 'study', it.date, `${minutesOf(it, plan) || '?'} min`].join(' | ');
   const work = plan.items.filter(it => !isExam(it.text));
   const part = (title, list) => `${title} (${list.length}):\n${list.length ? list.join('\n') : 'none'}`;
   return [
     `Today: ${today}`, reason && `Why I need a new timetable: ${reason}`,
-    'Each task is: ID | topic | skill | activity | date | minutes',
+    'Each task is: ID | exam_id | subject_id | topic | skill | activity | date | minutes',
     part('FINISHED', work.filter(it => done[itemKey(it)]).map(line)),
     part('MISSED', work.filter(it => !done[itemKey(it)] && it.date < today).map(line)),
     part('STILL PLANNED', work.filter(it => !done[itemKey(it)] && it.date >= today).map(line)),
-    part('SCORES, oldest first', groupScores(scores).map(g => `${g.topic} | ${g.skill} | ${g.results.map(r => `${r.date} ${r.marks}/${r.total} (${pct(r)})`).join(', ')}`)),
+    part('SCORES as subject_id | topic | skill | results, oldest first', groupScores(scores).map(g => `${g.subjectId || '-'} | ${g.topic} | ${g.skill} | ${g.results.map(r => `${r.date} ${r.marks}/${r.total} (${pct(r)})`).join(', ')}`)),
   ].filter(Boolean).join('\n');
 }
 
@@ -107,7 +110,7 @@ export function fillPrompt(name, values) {
 }
 
 // Fills in what the phone knows. Anything it does not know stays blank for the student.
-export function promptFor({ name, topic, reason, plan, done = {}, scores = [], today, hoursPerDay, examId }) {
+export function promptFor({ name, topic, reason, plan, done = {}, scores = [], today, hoursPerDay, examId, subjectId }) {
   if (name === 'timetable') {
     const exams = plan ? plan.items.filter(it => isExam(it.text)) : [];
     return fillPrompt(name, {
@@ -118,9 +121,9 @@ export function promptFor({ name, topic, reason, plan, done = {}, scores = [], t
   }
   const exams = plan ? planFacts(plan, done).exams.filter(e => !e.end && e.date > today).sort((a, b) => a.date.localeCompare(b.date)) : [];
   const exam = exams.find(e => examId && e.examId === examId) || exams[0];
-  const last = groupScores(scores).find(g => g.skill === name && g.topic.trim().toLowerCase() === (topic || '').trim().toLowerCase())?.last;
+  const last = groupScores(scores).find(g => g.skill === name && g.topic.trim().toLowerCase() === (topic || '').trim().toLowerCase() && (!subjectId || !g.subjectId || g.subjectId === subjectId))?.last;
   return fillPrompt(name, {
-    topic: topic || '', exam: exam?.subject || '', exam_date: exam?.date || '',
+    topic: topic || '', subject: subjectId || '', exam: exam?.subject || '', exam_date: exam?.date || '',
     days_left: exam ? String(Math.round((Date.parse(exam.date) - Date.parse(today)) / 864e5)) : '',
     last_score: last ? `${last.marks}/${last.total} (${pct(last)}) on ${last.date}` : 'none yet',
   });

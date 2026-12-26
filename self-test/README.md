@@ -11,7 +11,7 @@ This page has the general prompt. See also:
 
 ## How to use it
 1. Open a new AI chat and attach your material for one topic (PDF, notes or photos).
-2. Copy the prompt below, fill in the first five lines and send it.
+2. Copy the prompt below, fill in the lines at the top and send it.
 3. Answer from memory, with your notes closed.
 4. Keep the latest `RESULT` line (the revised one, if there is one) for the app and the `ASKED BEFORE` list for your next test on this topic.
 
@@ -21,6 +21,7 @@ In the app, tap "Add score" and type your marks, the total and the number of que
 
 ```text
 Topic: {topic}
+Subject: {subject}
 Exam level (class / course):
 Number of questions: 10
 Language:

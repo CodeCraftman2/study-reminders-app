@@ -39,13 +39,16 @@ CSV and Excel files work without internet. PDF files need internet to be read.
 The best format has one row per task. The timetable prompt asks the AI for exactly this:
 
 ```csv
-task_id,exam_id,deadline,date,start_local,minutes,topic,skill,activity
-T1,PHY,2027-01-18,2027-01-05,19:00,45,Optics,General,study
-T2,PHY,2027-01-18,2027-01-08,19:00,20,Optics,Objective,test
-E1,PHY,2027-01-18,2027-01-18,10:00,180,Physics,General,exam
+task_id,exam_id,subject_id,deadline,date,start_local,minutes,topic,skill,activity
+T1,RBI,REASONING,2027-01-18,2027-01-05,19:00,45,Puzzles,General,study
+T2,RBI,REASONING,2027-01-18,2027-01-08,19:00,20,Puzzles,Objective,test
+T3,RBI,QUANT,2027-01-18,2027-01-09,19:00,45,Ratio,General,study
+E1,RBI,,2027-01-18,2027-01-18,10:00,120,RBI Paper 1,Objective,exam
 ```
 
-- `skill`: General, Objective, Grammar, Vocabulary, Comprehension, Reading, Writing or Typing
+- `exam_id`: which exam the task is for
+- `subject_id`: the subject inside that exam. It can be left out; progress then shows by exam only.
+- `skill`: how it is tested. General, Objective, Grammar, Vocabulary, Comprehension, Reading, Writing or Typing
 - `activity`: study, test or exam
 
 Older files with a "Date" column and one column per task type also work. They have no minutes, so set them once on the Plan tab to get time warnings.

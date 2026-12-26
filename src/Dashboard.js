@@ -278,6 +278,12 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
         )}
       </Glass>
 
+      {st.examGroups.length > 0 && (
+        <Glass style={s.card}>
+          <Head icon="exam" title="By exam" s={s} c={c} />
+          {st.examGroups.map(x => <Bar key={x.name} label={x.name} done={x.done} total={x.total} s={s} />)}
+        </Glass>
+      )}
       {st.subjects.length > 0 && (
         <Glass style={s.card}>
           <Head icon="subjects" title="By subject" s={s} c={c} />
@@ -358,7 +364,7 @@ const makeStyles = c => StyleSheet.create(withFonts({
   countN: { color: c.ink, fontSize: 30, fontWeight: '300', letterSpacing: -1, fontVariant: ['tabular-nums'] },
   countL: { color: c.mute, fontSize: 11 },
   barRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 7 },
-  barLabel: { color: c.ink, fontWeight: '500', fontSize: 13, width: 64 },
+  barLabel: { color: c.ink, fontWeight: '500', fontSize: 13, width: 104 },
   track: { flex: 1, height: 6, borderRadius: 3, backgroundColor: c.track, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 3, backgroundColor: c.accent },
   barValue: { color: c.mute, fontSize: 12, width: 44, textAlign: 'right', fontVariant: ['tabular-nums'] },

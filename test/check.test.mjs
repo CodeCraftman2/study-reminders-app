@@ -25,7 +25,7 @@ registerHooks({ resolve(spec, ctx, next) {
 } });
 
 const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso, progressStats } = await import('../src/parse.js');
-const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, alerts } = await import('../src/planCheck.js');
+const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, groupScores, alerts } = await import('../src/planCheck.js');
 const { planFacts, planTopics, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
 const { applySchedule, topUp } = await import('../src/scheduler.js');
 
@@ -75,15 +75,35 @@ const f = planFacts(p, {});
 assert.equal(f.tasks.length, 4); assert.equal(f.exams.length, 2); assert.equal(f.tests.length, 1);
 assert.equal(examLoads(f.tasks, f.exams, T)[0].work, 105);      // the essay belongs to the later exam
 /* subjects come from exam_id, not from capital letters in a topic */
-assert.deepEqual(progressStats(p, {}, T).subjects.map(x => [x.name, x.total]), [['PHY', 3], ['ENG', 1]]);
+assert.deepEqual(progressStats(p, {}, T).examGroups.map(x => [x.name, x.total]), [['PHY', 3], ['ENG', 1]]);
+assert.deepEqual(progressStats(p, {}, T).subjects, []);
 /* the bug: two tasks at the same date and time are ticked separately */
 assert.deepEqual(unanswered(p, { 'id:t1': T }, {}, T).map(i => i.topic), ['Waves']);
 
 /* score picker: topics from the timetable, tests waiting for a score first */
 const tp = planTopics(p, {}, '2027-01-02');
-assert.deepEqual(tp.map(t => [t.subject, t.topic, t.skill, t.key]), [['Physics', 'Optics', 'Objective', 'id:t3'], ['Physics', 'Waves', 'General', undefined], ['English', 'Policy essay', 'Writing', undefined]]);
+assert.deepEqual(tp.map(t => [t.exam, t.topic, t.skill, t.key]), [['Physics', 'Optics', 'Objective', 'id:t3'], ['Physics', 'Waves', 'General', undefined], ['English', 'Policy essay', 'Writing', undefined]]);
 assert.equal(planTopics(p, { 'score|id:t3': T }, '2027-01-02').find(t => t.topic === 'Optics').key, undefined);
 assert.deepEqual(planTopics(null, {}, T), []);
+
+/* subject_id is separate from exam_id */
+const sub = buildFromTable(parseCSV(`task_id,exam_id,subject_id,deadline,date,start_local,minutes,topic,skill,activity
+a1,RBI,Quant,2027-01-20,2026-12-30,19:00,30,Sets,Objective,test
+a2,RBI,REASONING,2027-01-20,2026-12-31,19:00,30,Sets,Objective,test
+a3,BHEL,QUANT,2027-01-25,2027-01-03,19:00,30,Ratio,General,study
+x1,RBI,,2027-01-20,2027-01-20,10:00,120,RBI Paper 1,Objective,exam
+x2,BHEL,,2027-01-25,2027-01-25,10:00,120,BHEL CBT,Objective,exam`), 's');
+const ss = progressStats(sub, { 'id:a1': T }, T);
+assert.deepEqual(ss.subjects.map(x => [x.name, x.done, x.total]), [['Quant', 1, 2], ['REASONING', 0, 1]]);
+assert.deepEqual(ss.examGroups.map(x => [x.name, x.done, x.total]), [['RBI', 1, 2], ['BHEL', 0, 1]]);
+assert.deepEqual(planTopics(sub, {}, T).map(t => [t.exam, t.subject, t.topic, t.key]), [['RBI Paper 1', 'Quant', 'Sets', 'id:a1'], ['RBI Paper 1', 'REASONING', 'Sets', 'id:a2'], ['BHEL CBT', 'Quant', 'Ratio', undefined]]);
+const sc = (subjectId, marks) => ({ topic: 'Sets', skill: 'Objective', subjectId, date: T, marks, total: 10, questions: 10 });
+assert.equal(groupScores([sc('Quant', 9), sc('REASONING', 3)]).length, 2);       // same topic name, two subjects
+assert.equal(groupScores([sc('Quant', 9), sc('', 8)]).length, 1);                 // an older score without a subject
+assert.equal(groupScores([sc('Quant', 9), sc('REASONING', 3), sc('', 8)]).length, 3);
+const sp = promptFor({ name: 'Objective', topic: 'Sets', subjectId: 'REASONING', examId: 'RBI', plan: sub, scores: [sc('Quant', 9), sc('REASONING', 3)], today: T });
+assert.ok(sp.includes('Subject: REASONING') && sp.includes('Last score: 3/10') && sp.includes('Exam: RBI Paper 1'));
+assert.ok(promptFor({ name: 'timetable', plan: sub, today: T, hoursPerDay: 2 }).includes('a2 | RBI | REASONING | Sets'));
 
 /* old files: same ticks as before, separate ticks for tasks that shared a slot, no made-up minutes */
 const oldPlan = withKeys({ slots: [{ label: 'Main', short: 'Main', time: '10:00', on: true }], items: [
@@ -113,7 +133,7 @@ assert.equal(replacePlan(p, next, { 'id:t1': T }, false).plan.items.length, 6);
 
 /* prompts */
 const tt = promptFor({ name: 'timetable', plan: p, done: { 'id:t1': T }, scores: base.scores, today: T, hoursPerDay: 2.5, reason: 'Behind' });
-for (const x of ['Hours per day: 2.5', 't1 | Optics', 'Why I need a new timetable: Behind', '3/10 (30%)', 'Physics 2027-01-11', 'MISSED (1)']) assert.ok(tt.includes(x), x);
+for (const x of ['Hours per day: 2.5', 't1 | PHY | - | Optics', 'Why I need a new timetable: Behind', '3/10 (30%)', 'Physics 2027-01-11', 'MISSED (1)']) assert.ok(tt.includes(x), x);
 const q = promptFor({ name: 'Vocabulary', topic: 'Policy words', plan: p, scores: [], today: T, examId: 'ENG' });
 assert.ok(q.includes('Exam: English, 2027-01-15 (14 days left)')); assert.ok(q.includes('Test type: Vocabulary'));
 for (const n of ['timetable', 'General', 'Objective', 'Grammar', 'Vocabulary', 'Comprehension', 'Reading', 'Writing', 'Typing']) {

@@ -76,7 +76,8 @@ function summary(plan, done, today) {
   const work = plan.items.filter(it => !isExamItem(it)), exams = upcomingExams(plan, done, today);
   const finished = work.filter(it => done[itemKey(it)]).length;
   const daily = work.filter(it => it.date === today);
-  return { exams, finished, total: work.length, todayTotal: daily.length,
+  const past = work.filter(it => it.date < today);
+  return { pastTotal: past.length, pastDone: past.filter(it => done[itemKey(it)]).length, exams, finished, total: work.length, todayTotal: daily.length,
     todayDone: daily.filter(it => done[itemKey(it)]).length };
 }
 
@@ -106,9 +107,12 @@ function Adaptive({ adapt, onRedo, c, s }) {
   </View>;
 }
 
-function Overview({ data, adapt, view, onView, onRedo, c, s }) {
+function Overview({ scope, onScope, data, adapt, view, onView, onRedo, c, s }) {
   const [index, setIndex] = useState(0);
-  const { exams, finished, total, todayDone, todayTotal } = data;
+  const { exams, todayDone, todayTotal } = data;
+  const selected = scope === 'today' && !todayTotal ? 'overall' : scope;
+  const [finished, total] = selected === 'past' ? [data.pastDone, data.pastTotal] :
+    selected === 'today' ? [todayDone, todayTotal] : [data.finished, data.total];
   const pos = Math.min(index, Math.max(0, exams.length - 1));
   const e = exams[pos];
   const move = step => setIndex((pos + step + exams.length) % exams.length);
@@ -161,9 +165,16 @@ function Overview({ data, adapt, view, onView, onRedo, c, s }) {
     <Animated.View {...swipe.current.panHandlers} style={{ opacity: fade, transform: [{ perspective: 800 },
       { rotateX: fade.interpolate({ inputRange: [0, 1], outputRange: ['-8deg', '0deg'] }) }] }}>
       {view === 'progress' ? <View style={s.overview}>
-        <Text style={s.eyebrow}>Study tasks · full plan</Text>
+        <View style={s.switcher}>
+          {['past', 'today', 'overall'].map(id => <Pressable key={id} accessibilityRole="button"
+            accessibilityState={{ selected: scope === id }} onPress={() => onScope(id)}
+            style={[s.segment, scope === id && { backgroundColor: c.accent }]}>
+            <Text style={[s.segmentText, { color: scope === id ? c.onAccent : c.ink }]}>{id[0].toUpperCase() + id.slice(1)}</Text>
+          </Pressable>)}
+        </View>
+        <Text style={s.eyebrow}>{scope !== selected ? 'No tasks today · full plan' : 'Study tasks · ' + selected}</Text>
         {total ? <Gauge value={finished / total} c={c} s={s} width={210} /> : null}
-        <Text style={s.heroSub}>{total ? finished + ' of ' + total + ' complete' : 'No study tasks in this plan'}</Text>
+        <Text style={s.heroSub}>{total ? finished + ' of ' + total + ' complete' : 'No study tasks in this period'}</Text>
         <View style={s.daily}>
           <Text style={s.h2}>Today</Text><Text style={s.examName}>{todayTotal ? todayDone + ' / ' + todayTotal : 'No study tasks'}</Text>
         </View>
@@ -182,6 +193,7 @@ function Overview({ data, adapt, view, onView, onRedo, c, s }) {
         {e.days > 0 && <Text style={s.muted}>{e.days === 1 ? 'day left' : 'days left'}</Text>}
         <Text style={s.focusTitle}>{e.name}</Text>
         <Text style={s.heroSub}>{nice(e.date)} · {e.date.slice(0,4)}{e.time ? ' · ' + e.time : ''}{e.total ? ` · ${e.left.length} of ${e.total} tasks left` : ''}</Text>
+        <Text style={s.heroSub}>{e.review ? "Final review · " + nice(e.review) : "No review scheduled"}</Text>
         {exams.length > 1 && <View style={s.daily}>
           {[-1, 1].map(step => <Pressable key={step} onPress={() => move(step)} accessibilityRole="button"
             style={[s.segment, { backgroundColor: c.chip }]}>
@@ -196,7 +208,7 @@ function Overview({ data, adapt, view, onView, onRedo, c, s }) {
   </Glass>;
 }
 
-export default function Dashboard({ plan, done, onToggle, today: initialDate, c, check, scores, hoursPerDay, view, onView, onRedo }) {
+export default function Dashboard({ scope, onScope, plan, done, onToggle, today: initialDate, c, check, scores, hoursPerDay, view, onView, onRedo }) {
   const [today, setToday] = useState(initialDate);
   React.useEffect(() => {
     let timer;
@@ -247,7 +259,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
 
   return (
     <View>
-      <Overview data={data} adapt={adapt} view={view} onView={onView} onRedo={onRedo} c={c} s={s} />
+      <Overview scope={scope} onScope={onScope} data={data} adapt={adapt} view={view} onView={onView} onRedo={onRedo} c={c} s={s} />
 
       {check}
 

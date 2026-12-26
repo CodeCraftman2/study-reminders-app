@@ -25,7 +25,7 @@ export function widgetModel({ plan, done = {}, check = {}, opts = {}, today, now
   const show = next || missed[missed.length - 1];
   const facts = planFacts(plan, done), exams = upcomingExams(plan, done, today);
   const near = exams[0], exam = near && { name: near.name, days: near.days };
-  const hoursPerDay = opts.hoursPerDay || 2;
+  const hoursPerDay = opts.hoursConfirmed ? opts.hoursPerDay : null;
   // Tests waiting for a score are left out: the task list already shows them.
   const alert = currentAlerts({ plan, done, check, hoursPerDay, today, facts }).open.find(a => a.level !== 'info');
   const groups = st.subjects.length ? st.subjects : st.examGroups;

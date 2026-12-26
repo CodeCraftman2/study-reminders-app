@@ -174,7 +174,7 @@ function Strip({ k, m, h }) {
 // Android keeps sideways swipes for moving between home screens, so the widget uses arrows.
 // Swiping up or down scrolls the list. A scroll never ticks anything: Android cancels the tap.
 const HEAD = 36, MAX_ROWS = 30;
-const open = view => ({ clickAction: 'OPEN_URI', clickActionData: { uri: viewLink(view) } });
+const open = (view, scope = '') => ({ clickAction: 'OPEN_URI', clickActionData: { uri: viewLink(view, scope) } });
 
 function ViewHead({ k, m, w }) {
   const arrow = (by, icon) => {
@@ -184,7 +184,7 @@ function ViewHead({ k, m, w }) {
   return (
     <Box style={{ ...row, ...wide, height: HEAD }}>
       {arrow(-1, 'prev')}
-      <Box {...open(m.view)} accessibilityLabel={`${VIEW_NAMES[m.view]}, view ${VIEWS.indexOf(m.view) + 1} of ${VIEWS.length}. Open it in the app`} style={{ ...row, width: 0, flex: 1, height: HEAD, justifyContent: 'center' }}>
+      <Box {...open(m.view, m.tab)} accessibilityLabel={`${VIEW_NAMES[m.view]}, view ${VIEWS.indexOf(m.view) + 1} of ${VIEWS.length}. Open it in the app`} style={{ ...row, width: 0, flex: 1, height: HEAD, justifyContent: 'center' }}>
         <k.T text={VIEW_NAMES[m.view]} size={w < 270 ? 13 : 14.5} weight={600} />
         <k.T text={`${VIEWS.indexOf(m.view) + 1}${w < 270 ? '/' : ' of '}${VIEWS.length}`} size={w < 270 ? 10.5 : 11.5} color={k.c.mute} style={{ marginLeft: w < 270 ? 5 : 7 }} />
       </Box>
@@ -202,15 +202,15 @@ function Scroll({ k, m, items, line, height, empty, children, before = [], after
     <ListWidget style={{ width: 'match_parent', height }}>
       {before}
       {items.slice(0, MAX_ROWS).map(children)}
-      {!items.length && <Box key="none" {...open(m.view)} style={{ ...wide, height: 40, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={12.5} color={k.c.mute} lines={2} /></Box>}
-      {rest > 0 && <Box key="rest" {...open(m.view)} style={{ ...row, ...wide, height: line, paddingHorizontal: 10 }}><k.T text={`+ ${rest} more in the app`} size={12} color={k.c.mute} style={{ width: 0, flex: 1 }} /></Box>}
+      {!items.length && <Box key="none" {...open(m.view, m.tab)} style={{ ...wide, height: 40, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={12.5} color={k.c.mute} lines={2} /></Box>}
+      {rest > 0 && <Box key="rest" {...open(m.view, m.tab)} style={{ ...row, ...wide, height: line, paddingHorizontal: 10 }}><k.T text={`+ ${rest} more in the app`} size={12} color={k.c.mute} style={{ width: 0, flex: 1 }} /></Box>}
       {after}
     </ListWidget>
   );
 }
 
 const Two = ({ k, m, line, title, sub, icon = '', iconColor = '', end = '', warn = false }) => (
-  <Box {...open(m.view)} style={{ ...row, ...wide, height: line, paddingHorizontal: 8 }}>
+  <Box {...open(m.view, m.tab)} style={{ ...row, ...wide, height: line, paddingHorizontal: 8 }}>
     {!!icon && <k.Ic name={icon} size={17} color={iconColor || k.c.accent} style={{ marginRight: 9 }} />}
     <Box style={{ width: 0, flex: 1 }}>
       <k.T text={title} size={13.5} weight={500} />
@@ -224,7 +224,7 @@ const TWO = 42;
 const examSub = e => `${shortDate(e.date)}${e.total ? ` · ${e.left ? `${e.left} task${e.left === 1 ? '' : 's'} left` : 'all tasks done'}` : ''}`;
 const Exams = ({ k, m, items, height }) => (
   <Scroll k={k} m={m} items={items} line={TWO} height={height} empty={m.noExam}>
-    {e => <Two key={e.key} k={k} m={m} line={TWO} title={e.name} sub={examSub(e)} end={e.days ? `${e.days} d` : 'Today'} />}
+    {e => <Two key={e.key} k={k} m={m} line={TWO} title={e.name} sub={e.review ? "Review " + shortDate(e.review) : examSub(e)} end={e.days ? `${e.days} d` : 'Today'} />}
   </Scroll>
 );
 const KIND = { load: 'warn', warn: 'warn', next: 'clock', test: 'pencil', late: 'behind' };
@@ -242,7 +242,7 @@ const freeText = m => (!m.next ? 'All done.' : `No tasks today. Next: ${m.next.t
 
 // Cards that scroll together with the tasks, for sizes where they cannot all stay in place.
 const Card = ({ k, m, height, gap = 0, children, style = {} }) => (
-  <Box {...open(m.view)} style={{ ...wide, height: height + gap }}><Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>{children}</Box></Box>
+  <Box {...open(m.view, m.tab)} style={{ ...wide, height: height + gap }}><Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>{children}</Box></Box>
 );
 const AlertInside = ({ k, m }) => [
   <k.Ic key="i" name="warn" size={18} color={k.c.warn} />,
@@ -280,11 +280,11 @@ function Medium({ k, m, w, h }) {
   const list = {
     progress: () => <Box style={{ ...k.card, ...wide, height: room, padding: 4 }}>
       <Scroll k={k} m={m} items={tasks} line={line} height={room - 8} empty={freeText(m)} before={m.exam ? [<ExamTop key="exam" k={k} m={m} w={w} height={room >= 100 ? 66 : 30} />] : []}>
-        {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} times={w >= 390} link={open('progress')} />}
+        {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} times={w >= 390} link={open('progress', m.tab)} />}
       </Scroll>
     </Box>,
     countdown: () => <Exams k={k} m={m} items={m.exams} height={room} />,
-    adaptive: () => <Steps k={k} m={m} items={m.adapt.rows} height={room} />,
+    adaptive: () => <Steps k={k} m={m} items={m.adapt.status.load == null ? [{ id: 'status', kind: 'warn', title: m.adapt.status.title, why: m.adapt.status.text }, ...m.adapt.rows] : m.adapt.rows} height={room} />,
   }[m.view];
   return (
     <Box style={{ width: 'match_parent', height: 'match_parent', paddingTop: 4, paddingHorizontal: 12, paddingBottom: 12 }}>
@@ -333,12 +333,12 @@ function Progress({ k, m, w, h }) {
   const list = m.tab === 'overall' ? m.groups : m.tasks, items = m.tab === 'overall' || list.length <= on.rows ? list : openFirst(list), height = Math.floor((on.rows || 0) * LINE);
   const empty = { past: 'Nothing to catch up on.', overall: 'No subjects in this plan.' }[m.tab] || (m.next?.late ? `Nothing new today. Catch up on ${m.next.title}` : freeText(m));
   const line = m.tab === 'overall' ? g => (
-    <Box key={g.name} {...open('progress')} style={{ ...row, ...wide, height: LINE, paddingHorizontal: 10 }}>
+    <Box key={g.name} {...open('progress', m.tab)} style={{ ...row, ...wide, height: LINE, paddingHorizontal: 10 }}>
       <k.T text={g.name} size={13} weight={500} style={{ width: 0, flex: 1 }} />
       <k.Bar value={g.total ? g.done / g.total : 0} width={Math.floor(w * 0.34)} height={7} />
       <k.T text={`${g.done}/${g.total}`} size={12} color={c.mute} style={{ width: 46, textAlign: 'right' }} />
     </Box>
-  ) : t => <k.TaskRow key={t.key} t={t} height={LINE} dated={m.tab === 'past'} link={open('progress')} />;
+  ) : t => <k.TaskRow key={t.key} t={t} height={LINE} dated={m.tab === 'past'} link={open('progress', m.tab)} />;
   const edge = m.alert?.urgent ? c.warn : c.line;
   const cards = [
     <Card key="exam" k={k} m={m} height={EXAM} gap={GAP}>{ExamInside({ k, m, short: w < 290 })}</Card>,
@@ -412,7 +412,8 @@ function CountdownView({ k, m, w, h }) {
     <Box style={{ width: 0, flex: 1, marginLeft: 14 }}>
       <k.T text={near ? near.name : m.noExam} size={w < 290 ? 15 : 17} weight={600} lines={size >= 80 ? 2 : 1} />
       {near && <k.T text={examSub(near)} size={12.5} color={k.c.mute} style={{ marginTop: 2 }} />}
-      {near?.total > 0 && <Box style={{ marginTop: 8 }}><k.Bar value={(near.total - near.left) / near.total} width={Math.max(40, Math.floor(w - 28 - size - 14 - 4))} height={8} /></Box>}
+      {near && <k.T text={near.review ? "Final review " + shortDate(near.review) : "No review scheduled"} size={12} color={k.c.mute} />}
+      {size >= 80 && near?.total > 0 && <Box style={{ marginTop: 8 }}><k.Bar value={(near.total - near.left) / near.total} width={Math.max(40, Math.floor(w - 28 - size - 14 - 4))} height={8} /></Box>}
     </Box>
   </Box>;
   if (others.length || !near) return <TopAndList k={k} m={m} h={h} top={top} topHeight={size} icon="exam" title="Next exams" count={others.length} line={TWO} list={height => <Exams k={k} m={m} items={others} height={height} />} />;
@@ -467,7 +468,7 @@ export function Widget({ model, width, height, look, fontScale = 1 }) {
   const w = Math.max(40, Math.round(width)), h = Math.max(40, Math.round(height));
   const k = make(look, Math.min(1.15, Math.max(0.9, fontScale)));   // larger text settings help up to where it still fits
   const Layout = model.empty ? Empty : pickLayout(w, h, model.view);
-  const link = Layout === Medium || Layout === Large ? open(model.view) : { clickAction: 'OPEN_APP' };
+  const link = model.empty ? { clickAction: 'OPEN_APP' } : open(model.view, model.tab);
   return (
     <OverlapWidget {...link} accessibilityLabel="Study Reminders. Open the app" style={{ width: 'match_parent', height: 'match_parent' }}>
       <k.Background w={w} h={h} />

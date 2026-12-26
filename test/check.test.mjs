@@ -292,4 +292,41 @@ const weak = adaptive({ plan: run3, done: {}, check: { scores: [{ topic: 'Three'
 assert.ok(weak.rows.some(r => r.kind === 'warn' && r.title.includes('Three') && r.why.includes('2 out of 10')));
 assert.equal(JSON.stringify([run3, { 'id:s1': T }]), frozen);
 
+/* Widget routes, provisional capacity and local rescheduling */
+const { adjustPlan } = await import('../src/adjustPlan.js');
+const { scopeFromLink } = await import('../src/views.js');
+for (const scope of ['past', 'today', 'overall']) {
+  const url = viewLink('progress', scope);
+  assert.equal(viewFromLink(url), 'progress');
+  assert.equal(scopeFromLink(url), scope);
+}
+assert.equal(viewFromLink('studyreminders://adaptive/past'), null);
+assert.equal(wm({ opts: { hoursPerDay: 2 } }).adapt.status.title, 'Provisional plan');
+assert.equal(wm({ opts: {} }).adapt.status.load, null);
+const local = buildFromTable(parseCSV(`task_id,exam_id,subject_id,date,start_local,minutes,topic,skill,activity
+m,A,Science,2027-01-01,10:00,30,Heat,General,study
+busy,A,Science,2027-01-03,10:15,30,Light,General,study
+r,A,Science,2027-01-06,10:00,30,Heat,General,test
+f,A,Science,2027-01-10,10:00,30,Heat,General,test
+e,A,,2027-01-11,10:00,60,Science,General,exam`), 'local');
+const day2 = '2027-01-02', missed = [local.items[0]];
+const recover = (hours, done = {}) => adjustPlan(local, done, day2, hours, missed);
+assert.equal(recover(null).plan, local);
+assert.equal(recover(0.5).blocked.length, 1);
+assert.equal(recover(2, { 'id:m': T }).plan, local);
+const recovered = recover(2).plan;
+assert.equal(recovered.items[0].date, '2027-01-04');
+assert.equal(recovered.items[0].key, 'id:m');
+assert.equal(local.items[0].date, T);
+assert.ok(buildEvents(recovered).some(e => e.key === 'id:m' && e.date === '2027-01-04'));
+const review = (marks, subjectId = 'Science', done = {}) => adjustPlan(local, done, day2, 2, [], {
+  topic: 'Heat', skill: 'General', subjectId, marks, total: 10,
+}).plan;
+assert.equal(review(3).items[2].date, '2027-01-04');
+assert.equal(review(9).items[2].date, '2027-01-08');
+assert.equal(review(6), local);
+assert.equal(review(3, 'Math'), local);
+assert.equal(review(3, 'Science', { 'id:r': T }), local);
+assert.equal(upcomingExams(review(9), {}, T)[0].review, '2027-01-10');
+
 console.log('all checks passed');

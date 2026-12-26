@@ -114,7 +114,7 @@ export function promptFor({ name, topic, reason, plan, done = {}, scores = [], t
   if (name === 'timetable') {
     const exams = plan ? plan.items.filter(it => isExamItem(it)) : [];
     return fillPrompt(name, {
-      topics: plan ? 'see STATUS below' : '', hours_per_day: String(hoursPerDay),
+      topics: plan ? 'see STATUS below' : '', hours_per_day: hoursPerDay ? String(hoursPerDay) : 'unknown (provisional only)',
       exam_dates: exams.map(it => `${cleanText(it.topic || it.text)} ${it.date}`).join('; '),
       status: plan ? `\n${statusText({ plan, done, scores, today, reason })}\n` : 'none',
     });
@@ -162,6 +162,7 @@ export function upcomingExams(plan, done, today) {
     const mine = work.filter(w => (linked && it.examId ? w.examId === it.examId : !linked && w.date <= it.date));
     return {
       key: itemKey(it), name: cleanText(it.topic || it.text).replace(/^EXAM\s*[:–-]?\s*/i, '') || 'Exam', date: it.date, time: it.time || '',
+      review: mine.filter(w => w.activity === 'test' && w.date < it.date).map(w => w.date).sort().pop() || null,
       days: Math.round((Date.parse(it.date) - Date.parse(today)) / 864e5), total: mine.length, left: mine.filter(w => !done[itemKey(w)]),
     };
   }).sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
@@ -170,11 +171,11 @@ export function upcomingExams(plan, done, today) {
 const FIT = { ok: 'The plan fits', light: 'Getting tight', replan: 'Redo your timetable', critical: 'It no longer fits' };
 
 // The Adaptive view: how full the plan is, and what to do next and why. It only reads.
-// Moving sessions is the job of a new timetable, so nothing here changes the plan.
+// Only explicit score and missed-session actions trigger local rescheduling.
 export function adaptive({ plan, done, check, hoursPerDay, today, now = '00:00', facts = planFacts(plan, done) }) {
   const timed = facts.tasks.every(t => t.done || t.minutes > 0);
-  const worst = timed ? examLoads(facts.tasks, facts.exams, today, { ...LIMITS, hoursPerDay }).sort((a, b) => (b.load > a.load ? 1 : b.load < a.load ? -1 : 0))[0] : null;
-  const status = worst ? { level: worst.level, load: worst.load, title: FIT[worst.level], text: alertText({ kind: 'load', ...worst })[1] }
+  const worst = timed && hoursPerDay > 0 ? examLoads(facts.tasks, facts.exams, today, { ...LIMITS, hoursPerDay }).sort((a, b) => (b.load > a.load ? 1 : b.load < a.load ? -1 : 0))[0] : null;
+  const status = !hoursPerDay ? { level: 'none', load: null, title: 'Provisional plan', text: 'Confirm daily study time in Plan to check workload.' } : worst ? { level: worst.level, load: worst.load, title: FIT[worst.level], text: alertText({ kind: 'load', ...worst })[1] }
     : timed ? { level: 'none', load: null, title: facts.exams.some(e => e.date === today) ? 'Exam today' : 'No upcoming exams', text: 'There is no later exam to plan for.' }
       : { level: 'none', load: null, title: 'Task times missing', text: 'Set the minutes for your tasks to see if the plan fits.' };
 
@@ -186,7 +187,7 @@ export function adaptive({ plan, done, check, hoursPerDay, today, now = '00:00',
   const work = plan.items.filter(it => !isExamItem(it) && !done[itemKey(it)]).sort((a, b) => a.date.localeCompare(b.date) || time(a).localeCompare(time(b)));
   const ahead = work.filter(it => it.date >= today);
   const next = ahead.find(it => it.date === today && time(it) >= now) || ahead[0];
-  if (next) add({ id: 'next', kind: 'next', key: itemKey(next), title: topicOf(next), why: `Next session: ${next.date === today ? 'today' : nice(next.date)}${time(next) ? `, ${time(next)}` : ''}` });
+  if (next) add({ id: 'next', kind: 'next', key: itemKey(next), title: topicOf(next), why: (next.moveReason ? next.moveReason + ' · ' : '') + `Next session: ${next.date === today ? 'today' : nice(next.date)}${time(next) ? `, ${time(next)}` : ''}` });
   for (const a of open.filter(x => x.level === 'info')) add({ id: a.id, kind: 'test', key: a.key, title: a.topic, why: a.kind === 'test-today' ? 'Test planned for today' : `Test from ${nice(a.date)} has no score yet` });
   for (const it of work.filter(x => x.date < today).reverse()) add({ id: `late|${itemKey(it)}`, kind: 'late', key: itemKey(it), title: topicOf(it), why: `Missed on ${nice(it.date)}` });
   return { status, rows };

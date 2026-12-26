@@ -99,7 +99,7 @@ export function alerts({ tasks, exams, tests = [], scores = [], today, since = '
   const out = [];
   // Without minutes for every open task the sum would be a guess, so there is no time warning.
   const timed = tasks.every(t => t.done || t.minutes > 0);
-  if (timed) {
+  if (timed && limits.hoursPerDay > 0) {
     const worst = examLoads(tasks, exams, today, limits).filter(l => l.level !== 'ok').sort((a, b) => (b.load > a.load ? 1 : b.load < a.load ? -1 : 0))[0];
     if (worst) out.push({ kind: 'load', prompt: worst.level === 'light' ? null : 'timetable', ...worst });
   }

@@ -6,8 +6,14 @@ export const VIEW_NAMES = { progress: 'Progress', countdown: 'Countdown', adapti
 export const stepView = (view, by) => VIEWS[(Math.max(0, VIEWS.indexOf(view)) + by + VIEWS.length) % VIEWS.length];
 
 // Tapping the widget opens the app with one of these links. Anything else is ignored.
-export const viewLink = view => `studyreminders://${view}`;
-export const viewFromLink = url => VIEWS.find(v => new RegExp(`^studyreminders://${v}/?$`, 'i').test(url || '')) || null;
+export const viewLink = (view, scope = '') => 'studyreminders://' + view +
+  (view === 'progress' && ['past', 'today', 'overall'].includes(scope) ? '/' + scope : '');
+const route = url => /^studyreminders:\/\/(progress|countdown|adaptive)(?:\/(past|today|overall))?\/?$/i.exec(url || '');
+export const viewFromLink = url => {
+  const match = route(url);
+  return match && (!match[2] || match[1].toLowerCase() === 'progress') ? match[1].toLowerCase() : null;
+};
+export const scopeFromLink = url => viewFromLink(url) === 'progress' ? route(url)[2]?.toLowerCase() || 'today' : null;
 
 // A finished swipe moves one view. A short, slow or mostly vertical one moves nothing.
 export const isSwipe = g => Math.abs(g.dx) > 16 && Math.abs(g.dx) > 2 * Math.abs(g.dy);

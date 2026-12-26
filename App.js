@@ -13,7 +13,8 @@ import Dashboard, { CheckBox } from './src/Dashboard';
 import { GlassScreen, Glass } from './src/Glass';
 import { DARK, LIGHT, withFonts } from './src/theme';
 import { readSaved, setAside } from './src/store';
-import { viewFromLink } from './src/views';
+import { adjustPlan } from './src/adjustPlan';
+import { viewFromLink, scopeFromLink } from './src/views';
 import { KEYS, onWidgetTick, refreshWidget, addWidget } from './src/widget';
 import { examLoads, LIMITS } from './src/planCheck';
 import { planFacts, planTopics, unanswered, replacePlan, promptFor, currentAlerts, alertText } from './src/planState';
@@ -23,7 +24,7 @@ const { plan: PLAN_KEY, done: DONE_KEY, check: CHECK_KEY, theme: THEME_KEY } = K
 const THEMES = [['system', 'auto', 'Auto'], ['light', 'light', 'Light'], ['dark', 'dark', 'Dark']];
 const PRE_STEPS = [0, 5, 10, 15, 30, 60];
 const MINUTE_STEPS = [15, 30, 45, 60, 90, 120];
-const START_OPTS = { preMin: 10, brief: true, briefTime: '07:30', hoursPerDay: LIMITS.hoursPerDay };
+const START_OPTS = { preMin: 10, brief: true, briefTime: '07:30', hoursConfirmed: false, hoursPerDay: LIMITS.hoursPerDay };
 const START_CHECK = { scores: [], missed: {}, closed: [] };
 
 const alert = (title, msg) => (Platform.OS === 'web' ? window.alert(`${title}\n\n${msg || ''}`) : Alert.alert(title, msg));
@@ -75,11 +76,13 @@ export default function App() {
   const [editing, setEditing] = useState(null);   // { kind: 'slot'|'item'|'brief', index, time }
   const [done, setDone] = useState({});           // { [taskKey]: the day it was ticked }
   const [tab, setTab] = useState('plan');
+  const [scope, setScope] = useState('overall');
+  const hours = opts.hoursConfirmed ? opts.hoursPerDay : null;
   const [view, setView] = useState('progress');   // Progress, Countdown or Adaptive. Changing it here does not change the widget.
   const scroll = useRef(null);
   // Tapping the widget opens the app on the view the widget shows.
   useEffect(() => {
-    const go = url => { const v = viewFromLink(url); if (!v) return; setView(v); setTab('progress'); scroll.current?.scrollTo({ y: 0, animated: false }); };
+    const go = url => { const v = viewFromLink(url); if (!v) return; setView(v); setScope(scopeFromLink(url) || "overall"); setTab('progress'); scroll.current?.scrollTo({ y: 0, animated: false }); };
     Linking.getInitialURL().then(go).catch(() => {});
     const sub = Linking.addEventListener('url', e => go(e.url));
     return () => sub.remove();
@@ -160,14 +163,38 @@ export default function App() {
   }, [plan, done, check, opts, themePref, today, loaded]);
 
   // "Did you do these?" A task done earlier counts for its own day, not for today.
+  const adjust = (missed, score = null, capacity = hours) => {
+    if (!plan) return;
+    const result = adjustPlan(plan, doneRef.current, today, capacity, missed, score);
+    const { changed, blocked } = result;
+    if (!changed.length && !blocked.length) return;
+    if (changed.length) {
+      setPlan(result.plan);
+      setCheck(k => {
+        const remaining = { ...k.missed };
+        for (const it of result.plan.items) if (it.date > today) delete remaining[itemKey(it)];
+        return { ...k, missed: remaining };
+      });
+      // Refresh only when reminders were already enabled.
+      loadSaved().then(async saved => {
+        if (!saved.events.length) return;
+        const events = buildEvents(result.plan, opts);
+        await refreshStatus(await applySchedule(events, result.plan.source, doneRef.current));
+      }).catch(() => Alert.alert('Reminder update failed', 'Open Plan to apply the new dates to your reminders.'));
+    }
+    const reason = capacity ? 'No safe slot before the next review or exam. Check session times and capacity.' : 'Confirm daily study time in Plan to enable rescheduling.';
+    Alert.alert('Schedule update', [...changed, ...(blocked.length ? [blocked.length + ' unchanged. ' + reason] : [])].join('\n'));
+  };
   const answer = (items, yes) => {
     if (yes) return saveDone({ ...doneRef.current, ...Object.fromEntries(items.map(it => [itemKey(it), it.date])) });
     setCheck(k => ({ ...k, missed: { ...k.missed, ...Object.fromEntries(items.map(it => [itemKey(it), true])) } }));
+    adjust(items);
   };
   const addScore = r => {
     const day = iso(new Date());
     setCheck(k => ({ ...k, scores: [...k.scores.filter(x => !(r.key && x.key === r.key)), { ...r, date: day }] }));
     if (r.key) saveDone({ ...doneRef.current, [r.key]: doneRef.current[r.key] || day, [scoreKey(r)]: day });
+    adjust([], r);
     setScoring(null);
   };
 
@@ -212,9 +239,9 @@ export default function App() {
   const events = useMemo(() => (plan ? buildEvents(plan, opts) : []), [plan, opts]);
   const topics = useMemo(() => planTopics(plan, done, today), [plan, done, today]);
   const facts = useMemo(() => (plan ? planFacts(plan, done) : null), [plan, done]);
-  const limits = { ...LIMITS, hoursPerDay: opts.hoursPerDay };
+  const limits = { ...LIMITS, hoursPerDay: hours };
   const asking = plan ? unanswered(plan, done, check.missed, today) : [];
-  const { all: found, open: openAlerts } = facts ? currentAlerts({ plan, done, check, hoursPerDay: opts.hoursPerDay, today, facts }) : { all: [], open: [] };
+  const { all: found, open: openAlerts } = facts ? currentAlerts({ plan, done, check, hoursPerDay: hours, today, facts }) : { all: [], open: [] };
   // A closed alert may come back later as something new, so forget it once its situation has passed.
   const foundIds = found.map(a => a.id).join('\n');
   useEffect(() => {
@@ -223,6 +250,7 @@ export default function App() {
   }, [foundIds, loaded, facts]);
   const noTimes = !!facts && facts.tasks.some(t => !t.done && !(t.minutes > 0));
   const incomingWarning = () => {
+    if (!hours) return 'Provisional plan. Confirm daily study time to check workload.';
     const f = planFacts(incoming, {});
     if (f.tasks.some(t => !(t.minutes > 0))) return '';
     const tight = examLoads(f.tasks, f.exams, today, limits).filter(l => l.level === 'critical' || l.level === 'replan').sort((a, b) => b.load - a.load)[0];
@@ -309,7 +337,7 @@ export default function App() {
 
         <ScrollView ref={scroll} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
           {plan && tab === 'progress' ? <Dashboard plan={plan} done={done} onToggle={toggleDone} today={today} c={c} view={view} onView={setView}
-            scores={check} hoursPerDay={opts.hoursPerDay} onRedo={reason => setMore({ prompt: 'timetable', reason })}
+            scores={check} hoursPerDay={hours} scope={scope} onScope={setScope} onRedo={reason => setMore({ prompt: 'timetable', reason })}
             check={<PlanCheck c={c} alerts={openAlerts} ask={asking} scores={check.scores} noTimes={noTimes}
               onMore={(a, reason) => setMore({ ...a, reason })} onScore={setScoring} onAnswer={answer}
               onClose={id => setCheck(k => ({ ...k, closed: [...k.closed, id] }))} onSetTimes={() => setTab('plan')} />} /> : <>
@@ -395,9 +423,15 @@ export default function App() {
                   ))}
                   <View style={s.setRow}>
                     <View style={s.setLabelBox}><Icon name="behind" size={18} color={c.mute} /><Text style={s.setLabel}>Study time each day</Text></View>
-                    <Pressable style={s.chip} hitSlop={6} accessibilityLabel="Less study time" onPress={() => setOpts(o => ({ ...o, hoursPerDay: Math.max(0.5, o.hoursPerDay - 0.5) }))}><Text style={s.chipText}>−</Text></Pressable>
+                    <Pressable style={s.chip} hitSlop={6} accessibilityLabel="Less study time" onPress={() => setOpts(o => ({ ...o, hoursConfirmed: true, hoursPerDay: Math.max(0.5, o.hoursPerDay - 0.5) }))}><Text style={s.chipText}>−</Text></Pressable>
                     <Text style={[s.chipText, { minWidth: 44, textAlign: 'center' }]}>{opts.hoursPerDay} h</Text>
-                    <Pressable style={s.chip} hitSlop={6} accessibilityLabel="More study time" onPress={() => setOpts(o => ({ ...o, hoursPerDay: Math.min(16, o.hoursPerDay + 0.5) }))}><Text style={s.chipText}>+</Text></Pressable>
+                    <Pressable style={s.chip} hitSlop={6} accessibilityLabel="More study time" onPress={() => setOpts(o => ({ ...o, hoursConfirmed: true, hoursPerDay: Math.min(16, o.hoursPerDay + 0.5) }))}><Text style={s.chipText}>+</Text></Pressable>
+                  </View>
+                  <View style={s.btnRow}>
+                    <Btn s={s} label={hours ? 'Retry missed sessions' : 'Confirm ' + opts.hoursPerDay + ' h/day'} onPress={() => {
+                      setOpts(o => ({ ...o, hoursConfirmed: true }));
+                      adjust(plan.items.filter(it => check.missed[itemKey(it)]), null, opts.hoursPerDay);
+                    }} />
                   </View>
                   <View style={s.setRow}>
                     <View style={[s.setLabelBox, !opts.brief && s.off]}><Icon name="morning" size={18} color={c.mute} /><Text style={s.setLabel}>Morning overview</Text></View>
@@ -486,7 +520,7 @@ export default function App() {
         )}
 
         <PromptSheet open={more} c={c} topics={topics} onClose={() => setMore(null)}
-          build={(name, topic = more.topic, from = null) => promptFor({ name, topic, reason: more.reason, subjectId: from ? from.subjectId : more.subjectId, examId: from ? from.examId : plan?.items.find(it => itemKey(it) === more.key)?.examId, plan, done, scores: check.scores, today, hoursPerDay: opts.hoursPerDay })} />
+          build={(name, topic = more.topic, from = null) => promptFor({ name, topic, reason: more.reason, subjectId: from ? from.subjectId : more.subjectId, examId: from ? from.examId : plan?.items.find(it => itemKey(it) === more.key)?.examId, plan, done, scores: check.scores, today, hoursPerDay: hours })} />
         <ScoreSheet open={scoring} c={c} topics={topics} onClose={() => setScoring(null)} onSave={addScore} />
         <ImportSheet next={incoming} c={c} finished={plan ? plan.items.filter(it => done[itemKey(it)]).length : 0} warning={incoming ? incomingWarning() : ''} onCancel={() => setIncoming(null)} onUse={useIncoming} />
         <TimeEditor s={s} c={c} editing={editing} onCancel={() => setEditing(null)} onSave={saveEdit} />

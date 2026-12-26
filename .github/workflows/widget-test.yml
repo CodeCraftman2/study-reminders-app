@@ -1,0 +1,44 @@
+# Keep test builds on this branch as Actions artifacts only.
+# They are signed with a test key, not the Expo one: they cannot update an installed copy or go on the Play Store.
+name: Widget test build
+on:
+  push:
+    branches: [codex-widget]
+permissions:
+  contents: read
+concurrency:
+  group: widget-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npm run check   # lint, types and tests
+      - run: npx expo prebuild --platform android --no-install
+        env: { CI: 1 }
+      - name: Build APK and AAB
+        working-directory: android
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+      - name: Check the files
+        run: |
+          V=$(node -p "require('./app.json').expo.version")
+          mkdir out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/study-reminders-$V-test.apk"
+          cp android/app/build/outputs/bundle/release/app-release.aab "out/study-reminders-$V-test.aab"
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$TOOLS/apksigner" verify "out/study-reminders-$V-test.apk"
+          "$TOOLS/aapt2" dump badging "out/study-reminders-$V-test.apk" | head -3
+          (cd out && sha256sum * | tee SHA256SUMS.txt)
+          echo "V=$V" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: study-reminders-${{ env.V }}-test
+          path: out/
+          if-no-files-found: error

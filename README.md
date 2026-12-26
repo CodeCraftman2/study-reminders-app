@@ -1,62 +1,77 @@
-# Study Reminders (phone app)
+# Study Reminders
 
-Upload a study plan (PDF, CSV or Excel). The app finds each day's tasks, schedules phone notifications for them,
-and tracks your progress. Your phone delivers the notifications even when the app is closed.
+A phone app that follows your study timetable, reminds you of every task, and tells you when the timetable needs to be redone.
 
-## Install the app (Android)
-Download the APK from the Expo build page, open it on your phone and install it.
-Android may ask you to allow "Install unknown apps" for your browser. No PC or Expo Go is needed after that.
+Any AI you like (ChatGPT, Gemini, Claude) makes the timetable and the tests. The app only tracks and reminds. It has no AI inside, and it sends nothing anywhere unless you copy or share it yourself.
 
-## Run it from this folder (for changes)
-1. `npm install` (first time only)
-2. `npx.cmd expo start`. Use `npx.cmd` in Windows PowerShell; plain `npx` may be blocked by its script policy.
-3. Scan the QR code with Expo Go on your phone (same Wi-Fi as the PC).
+## Install on Android
+1. Open [Releases](https://github.com/CodeCraftman2/study-reminders-app/releases) and download the newest `.apk`. The `.aab` file is for app stores and cannot be installed.
+2. Open it on your phone. Android may ask you to allow installs from your browser.
 
-## Build a new APK
-`npx.cmd eas-cli build -p android --profile preview`
-This needs the Expo account the project is linked to (see `owner` in `app.json`). Use this one to update an installed app.
+Files with `-test` in the name are signed with a test key. They cannot update version 1.0.0: remove that one first, which erases its plan and ticks. Keep your timetable file so you can upload it again.
 
-Every push to `app-v2` also builds a **test** APK and AAB on GitHub and puts them in a draft release. They use a test key,
-so they cannot update an installed app or go on the Play Store.
+## How to use it
+1. **Get a timetable.** On the Plan tab, tap "Make one with any AI". Copy the prompt into an AI chat and fill in your topics, exam dates and what to study first.
+2. **Upload it.** Choose the CSV the AI gives you, set your study time for each day, then tap "Turn on".
+3. **Study and tick.** If a task is past its date and not ticked, the app asks whether you did it.
+4. **Test yourself.** Open "View more" on a test alert, copy the prompt, take the test in the AI chat, then add your score.
+5. **Redo the timetable when the app says so.** "View more" gives you a prompt that already lists what is finished, missed and still planned. Upload the new file; your finished tasks and scores stay.
 
-## Plan, test, redo
-An outside AI does the thinking; the app only checks and reminds, on the phone, with no AI or internet.
-1. **Make a timetable:** Plan tab, "Make one with any AI". Copy the prompt into ChatGPT, Gemini, Claude or another AI, then upload the CSV it gives you.
-2. **Study and tick.** If a task is past its date and not ticked, the app asks whether you did it.
-3. **Test yourself:** open "View more" on a test alert, copy the prompt, take the test in the AI chat, then add your score. The prompts are in [`self-test/`](self-test/README.md).
-4. **Redo the timetable** when the app says so. "View more" gives a prompt that already lists what is finished, missed and still planned.
+## What the app tells you
+For each exam, it compares the work left with the study time left:
 
-The app compares the work left with your study time before each exam:
-
-| Work / time left | What the app says |
+| Work / time left | Message |
 |---|---|
-| up to 80% | nothing |
-| above 80% | a light warning |
-| 90% and above | time to redo your timetable |
+| up to 80% | none |
+| above 80% | your plan is getting tight |
+| 90% to 100% | time to redo your timetable |
 | above 100% | the work no longer fits |
 
-It also speaks up after two missed days in a row, a score below 50%, or a test with no score. A closed alert comes back only when the situation changes.
-A topic is "Ready" when its last two test days were both above 80%. If you take several tests in one day, the lowest counts.
-A test needs at least 5 questions to count (writing and typing need no question count). These limits are design choices, not proven formulas; they are in `src/planCheck.js`.
+It also speaks up after two missed days in a row, a score below 50%, or a planned test with no score. An alert you close comes back only when the situation changes.
 
-The check runs when the app is open. If you do not open it for two days, a reminder asks you to.
-PDF files need internet to be read. CSV and Excel files do not.
+A topic is **Ready** when its last two test days were both above 80%. If you take several tests in one day, the lowest counts. A test needs at least 5 questions to count, except writing and typing.
 
-## What it does
-- Reads any file with a "Date" column (or lines that start with a date), plus one column per task type.
-- Default time per task type, editable per task; morning overview; heads-up 5–60 min before each task.
-- Tick tasks as done: finished tasks stop sending reminders. The Progress tab shows a gauge, streak,
-  calendar, exam countdown and per-subject / per-phase progress.
-- Auto / Light / Dark theme. Design: dark-green glow, lime accent, Inter type, Lucide line icons.
-- iPhone allows only 64 pending notifications per app, so the app schedules the next batch and refills it whenever you open it.
+These limits are design choices, not proven formulas. They are in `src/planCheck.js`.
 
-## Files
-- `App.js`: main screen (Plan tab, top bar, bottom bar, time picker)
-- `src/Dashboard.js`: Progress tab
-- `src/parse.js`: reading Excel / CSV / PDF tables, building reminders, progress maths
-- `src/scheduler.js`: phone notifications
-- `src/theme.js`, `src/Glass.js`, `src/Icons.js`: colours, fonts, surfaces, icons
-- `src/planCheck.js`, `src/planState.js`: the offline checks, and what goes into the prompts
-- `src/Check.js`: alerts, prompts, scores and the timetable preview
-- `src/prompts.js`: made from `self-test/*.md` by `node scripts/build-prompts.mjs`
-- `test/check.test.mjs`: `npm test`
+## Timetable file
+CSV and Excel files work without internet. PDF files need internet to be read.
+
+The best format has one row per task. The timetable prompt asks the AI for exactly this:
+
+```csv
+task_id,exam_id,deadline,date,start_local,minutes,topic,skill,activity
+T1,PHY,2027-01-18,2027-01-05,19:00,45,Optics,General,study
+T2,PHY,2027-01-18,2027-01-08,19:00,20,Optics,Objective,test
+E1,PHY,2027-01-18,2027-01-18,10:00,180,Physics,General,exam
+```
+
+- `skill`: General, Objective, Grammar, Vocabulary, Comprehension, Reading, Writing or Typing
+- `activity`: study, test or exam
+
+Older files with a "Date" column and one column per task type also work. They have no minutes, so set them once on the Plan tab to get time warnings.
+
+## Good to know
+- Reminders arrive when the app is closed. The time check runs when you open it. If you stay away for two days, a reminder asks you back.
+- iPhone allows 64 waiting reminders per app, so the app adds more each time you open it.
+- AI questions and marks can be wrong. The prompts make the AI check its own work, but trust your book or teacher over it.
+
+## For developers
+```bash
+npm install
+npx expo start     # scan the QR code with Expo Go
+npm test
+```
+In Windows PowerShell, use `npx.cmd` if `npx` is blocked.
+
+| Where | What |
+|---|---|
+| `App.js` | Main screen, Plan tab, saving |
+| `src/Dashboard.js` | Progress, countdown and calendar |
+| `src/Check.js` | Alerts, prompts, scores, timetable preview |
+| `src/planCheck.js`, `src/planState.js` | Offline rules, and what goes into the prompts |
+| `src/parse.js` | Reading files, building reminders |
+| `src/scheduler.js` | Phone notifications |
+| `self-test/` | The prompts. After editing one, run `node scripts/build-prompts.mjs` |
+
+**Builds.** A push to `app-v2` builds a test APK and AAB on GitHub and puts them in a draft release. Raise the version in `app.json` first if the last one is already published.
+For a build that can update the installed app, use the project's Expo account: `npx eas-cli build -p android --profile preview`

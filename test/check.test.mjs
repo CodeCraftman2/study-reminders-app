@@ -26,7 +26,7 @@ registerHooks({ resolve(spec, ctx, next) {
 
 const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso, progressStats } = await import('../src/parse.js');
 const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, alerts } = await import('../src/planCheck.js');
-const { planFacts, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
+const { planFacts, planTopics, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
 const { applySchedule, topUp } = await import('../src/scheduler.js');
 
 const T = '2027-01-01';
@@ -78,6 +78,12 @@ assert.equal(examLoads(f.tasks, f.exams, T)[0].work, 105);      // the essay bel
 assert.deepEqual(progressStats(p, {}, T).subjects.map(x => [x.name, x.total]), [['PHY', 3], ['ENG', 1]]);
 /* the bug: two tasks at the same date and time are ticked separately */
 assert.deepEqual(unanswered(p, { 'id:t1': T }, {}, T).map(i => i.topic), ['Waves']);
+
+/* score picker: topics from the timetable, tests waiting for a score first */
+const tp = planTopics(p, {}, '2027-01-02');
+assert.deepEqual(tp.map(t => [t.subject, t.topic, t.skill, t.key]), [['Physics', 'Optics', 'Objective', 'id:t3'], ['Physics', 'Waves', 'General', undefined], ['English', 'Policy essay', 'Writing', undefined]]);
+assert.equal(planTopics(p, { 'score|id:t3': T }, '2027-01-02').find(t => t.topic === 'Optics').key, undefined);
+assert.deepEqual(planTopics(null, {}, T), []);
 
 /* old files: same ticks as before, separate ticks for tasks that shared a slot, no made-up minutes */
 const oldPlan = withKeys({ slots: [{ label: 'Main', short: 'Main', time: '10:00', on: true }], items: [

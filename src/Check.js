@@ -110,7 +110,7 @@ function Sheet({ visible, onClose, title, icon, s, c, children, footer }) {
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <View style={s.sheet}>
           <Head s={s} c={c} icon={icon} title={title} />
-          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: 2 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
           <View style={[s.row, { justifyContent: 'flex-end' }]}>{footer}</View>
         </View>
       </KeyboardAvoidingView>
@@ -126,21 +126,68 @@ const Pills = ({ s, value, onChange }) => (
   ))}</View>
 );
 
+// Choose a topic from the timetable, or write another one. Writing also searches the list.
+function TopicPicker({ s, c, topics, value, picked, onText, onPick }) {
+  const subjects = useMemo(() => [...new Set(topics.map(t => t.subject).filter(Boolean))], [topics]);
+  const [subject, setSubject] = useState('');
+  const [all, setAll] = useState(false);
+  const q = value.trim().toLowerCase();
+  const list = topics.filter(t => (!subject || t.subject === subject) && (!q || t.topic.toLowerCase().includes(q)));
+  const shown = all ? list : list.slice(0, 5);
+  if (picked) return (
+    <>
+      <Text style={s.label}>Topic</Text>
+      <View style={[s.input, s.picked]}>
+        <View style={{ flex: 1 }}><Text style={s.text}>{picked.topic}</Text><Text style={s.muted}>{[picked.skill, picked.subject].filter(Boolean).join(' · ')}</Text></View>
+        <Small s={s} label="Change" onPress={() => onText('')} />
+      </View>
+    </>
+  );
+  return (
+    <>
+      {subjects.length > 1 && <>
+        <Text style={s.label}>Subject or exam</Text>
+        <View style={s.pills}>{['', ...subjects].map(x => (
+          <Pressable key={x || 'all'} onPress={() => { setSubject(x); setAll(false); }} style={[s.pill, subject === x && s.pillOn]} accessibilityRole="button" accessibilityState={{ selected: subject === x }}>
+            <Text style={[s.pillText, subject === x && s.pillTextOn]} numberOfLines={1}>{x || 'All'}</Text>
+          </Pressable>
+        ))}</View>
+      </>}
+      <Text style={s.label}>Topic</Text>
+      <TextInput style={s.input} value={value} onChangeText={t => { setAll(false); onText(t); }} placeholder={topics.length ? 'Search, or write another topic' : 'For example, Optics'} placeholderTextColor={c.faint} accessibilityLabel="Topic" />
+      {shown.length > 0 && <Text style={[s.muted, { marginTop: 10, marginBottom: 2 }]}>From your timetable</Text>}
+      {shown.map(t => (
+        <Pressable key={t.id} onPress={() => onPick(t)} style={({ pressed }) => [s.topicRow, pressed && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel={`Choose ${t.topic}`}>
+          <View style={{ flex: 1 }}><Text style={s.text} numberOfLines={2}>{t.topic}</Text>
+            <Text style={s.muted} numberOfLines={1}>{[t.skill, !subject && subjects.length > 1 && t.subject].filter(Boolean).join(' · ')}</Text></View>
+          {!!t.key && <Text style={[s.state, { color: c.good }]}>Score due</Text>}
+        </Pressable>
+      ))}
+      {list.length > 5 && <View style={s.row}><Small s={s} label={all ? 'Show fewer' : `Show all ${list.length}`} onPress={() => setAll(!all)} /></View>}
+      {!!q && !list.length && topics.length > 0 && <Text style={[s.muted, { marginTop: 8 }]}>Not in your timetable. It will be saved as a new topic.</Text>}
+    </>
+  );
+}
+
 // "View more": the prompt, filled in with what the phone knows. The student can edit it first.
-export function PromptSheet({ open, build, onClose, c }) {
+export function PromptSheet({ open, build, onClose, topics = [], c }) {
   const s = useMemo(() => makeStyles(c), [c]);
   const [skill, setSkill] = useState('General');
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
-  useEffect(() => { if (open) { setSkill(open.prompt); setText(build(open.prompt)); setNote(''); } }, [open]);
-  const pick = k => { setSkill(k); setText(build(k)); setNote(''); };
+  const [topic, setTopic] = useState(''); const [picked, setPicked] = useState(null);
+  useEffect(() => { if (open) { setSkill(open.prompt); setText(build(open.prompt)); setNote(''); setTopic(''); setPicked(null); } }, [open]);
+  const use = (k, name, from) => { setSkill(k); setTopic(name); setPicked(from); setText(build(k, name, from?.key)); setNote(''); };
   const copy = async () => { try { await Clipboard.setStringAsync(text); setNote('Copied. Paste it into your AI chat and attach your material.'); } catch { setNote('Could not copy. Try Share instead.'); } };
   const share = async () => { try { await Share.share({ message: text }); } catch (e) { setNote(e?.name === 'AbortError' ? '' : 'Could not open sharing. Try Copy instead.'); } };
   return (
     <Sheet visible={!!open} onClose={onClose} s={s} c={c} icon="copy" title={skill === 'timetable' ? 'New timetable prompt' : `${skill} test prompt`}
       footer={<><Small s={s} label="Close" onPress={onClose} /><Small s={s} label="Share" onPress={share} /><Small s={s} label="Copy" primary onPress={copy} /></>}>
       <Text style={[s.muted, { marginBottom: 10 }]}>Use this in ChatGPT, Gemini, Claude or any other AI. It leaves your phone only when you copy or share it.</Text>
-      {open?.pick && <Pills s={s} value={skill} onChange={pick} />}
+      {open?.pick && <View style={{ marginBottom: 12 }}>
+        <TopicPicker s={s} c={c} topics={topics} value={topic} picked={picked} onText={t => use(skill, t, null)} onPick={t => use(t.skill, t.topic, t)} />
+        {!picked && <><Text style={s.label}>Type of test</Text><Pills s={s} value={skill} onChange={k => use(k, topic, null)} /></>}
+      </View>}
       {!!note && <Text style={[s.text, { color: c.good, marginBottom: 8 }]}>{note}</Text>}
       <TextInput style={[s.input, s.prompt]} multiline scrollEnabled={false} value={text} onChangeText={setText} accessibilityLabel="Prompt" />
     </Sheet>
@@ -149,28 +196,31 @@ export function PromptSheet({ open, build, onClose, c }) {
 
 const number = t => (/^\d+([.,]\d+)?$/.test(t.trim()) ? Number(t.trim().replace(',', '.')) : NaN);
 
-export function ScoreSheet({ open, onClose, onSave, c }) {
+export function ScoreSheet({ open, onClose, onSave, topics = [], c }) {
   const s = useMemo(() => makeStyles(c), [c]);
   const [f, setF] = useState({ topic: '', skill: 'General', marks: '', total: '', questions: '' });
   const [err, setErr] = useState('');
-  useEffect(() => { if (open) { setF({ topic: open.topic || '', skill: open.skill || 'General', marks: '', total: '', questions: '' }); setErr(''); } }, [open]);
+  const [picked, setPicked] = useState(null);
+  useEffect(() => { if (open) { setPicked(open.topic ? topics.find(t => t.skill === open.skill && t.topic.toLowerCase() === open.topic.toLowerCase()) || null : null); setF({ topic: open.topic || '', skill: open.skill || 'General', marks: '', total: '', questions: '' }); setErr(''); } }, [open]);
   const set = k => v => setF(x => ({ ...x, [k]: v }));
   const oneTask = f.skill === 'Writing' || f.skill === 'Typing';
   const save = () => {
     const marks = number(f.marks), total = number(f.total);
-    if (!f.topic.trim()) return setErr('Write the topic first.');
+    if (!f.topic.trim()) return setErr('Choose a topic, or write one.');
     if (isNaN(marks) || isNaN(total) || total <= 0) return setErr('Write both numbers, for example 7.5 and 10.');
     if (marks > total) return setErr('Your marks cannot be more than the total.');
     const questions = oneTask ? null : number(f.questions);
     if (!oneTask && !(questions >= 1 && Number.isInteger(questions))) return setErr('Write how many questions counted, for example 10.');
-    onSave({ topic: f.topic.trim(), skill: f.skill, marks, total, questions, key: open.key });
+    onSave({ topic: f.topic.trim(), skill: f.skill, marks, total, questions, key: open.key || picked?.key });
   };
   return (
     <Sheet visible={!!open} onClose={onClose} s={s} c={c} icon="score" title="Add a test score"
       footer={<><Small s={s} label="Cancel" onPress={onClose} /><Small s={s} label="Save" primary onPress={save} /></>}>
-      <Text style={s.label}>Topic</Text>
-      <TextInput style={s.input} value={f.topic} onChangeText={set('topic')} editable={!open?.key} placeholder="For example, Optics" placeholderTextColor={c.faint} accessibilityLabel="Topic" />
-      {!open?.key && <><Text style={s.label}>Type of test</Text><Pills s={s} value={f.skill} onChange={set('skill')} /></>}
+      {open?.key
+        ? <Text style={s.text}>{f.topic} · {f.skill}</Text>
+        : <TopicPicker s={s} c={c} topics={topics} value={f.topic} picked={picked} onText={t => { setPicked(null); set('topic')(t); }}
+            onPick={t => { setPicked(t); setErr(''); setF(x => ({ ...x, topic: t.topic, skill: t.skill })); }} />}
+      {!open?.key && !picked && (!!f.topic.trim() || !topics.length) && <><Text style={s.label}>Type of test</Text><Pills s={s} value={f.skill} onChange={set('skill')} /></>}
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <View style={{ flex: 1 }}><Text style={s.label}>Your marks</Text><TextInput style={s.input} value={f.marks} onChangeText={set('marks')} keyboardType="decimal-pad" placeholder="7.5" placeholderTextColor={c.faint} accessibilityLabel="Your marks" /></View>
         <View style={{ flex: 1 }}><Text style={s.label}>Out of</Text><TextInput style={s.input} value={f.total} onChangeText={set('total')} keyboardType="decimal-pad" placeholder="10" placeholderTextColor={c.faint} accessibilityLabel="Total marks" /></View>
@@ -227,6 +277,8 @@ const makeStyles = c => StyleSheet.create(withFonts({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   askRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9, borderTopWidth: hair, borderTopColor: c.line },
   scoreRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderTopWidth: hair, borderTopColor: c.line },
+  topicRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, minHeight: 48, borderBottomWidth: hair, borderBottomColor: c.line },
+  picked: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   mark: { color: c.ink, fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'] },
   state: { fontSize: 12, fontWeight: '500' },
   btn: { borderWidth: hair, borderColor: c.line, backgroundColor: c.chip, borderRadius: 999, minHeight: 40, justifyContent: 'center', paddingHorizontal: 14 },

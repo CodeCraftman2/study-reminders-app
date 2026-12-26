@@ -14,7 +14,7 @@ Files with `-test` in the name are signed with a test key. They cannot update ve
 1. **Get a timetable.** On the Plan tab, tap "Make one with any AI". Copy the prompt into an AI chat and fill in your topics, exam dates and what to study first.
 2. **Upload it.** Choose the CSV the AI gives you, set your study time for each day, then tap "Turn on".
 3. **Study and tick.** If a task is past its date and not ticked, the app asks whether you did it.
-4. **Test yourself.** Open "View more" on a test alert, copy the prompt, take the test in the AI chat, then add your score.
+4. **Test yourself.** Open "View more" on a test alert, copy the prompt, take the test in the AI chat, then add your score. The app lists the topics from your timetable to choose from.
 5. **Redo the timetable when the app says so.** "View more" gives you a prompt that already lists what is finished, missed and still planned. Upload the new file; your finished tasks and scores stay.
 
 ## What the app tells you

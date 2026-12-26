@@ -59,6 +59,30 @@ export function replacePlan(oldPlan, newPlan, done, keepFinished) {
   return { plan, done: next };
 }
 
+// Topics in the timetable, for the score and test pickers. A topic with planned tests keeps the test's skill.
+// `key` is its oldest test that is due and has no score yet. Topics with one come first, then the most recent.
+export function planTopics(plan, done, today) {
+  if (!plan) return [];
+  const names = {}, codes = detectSubjects(plan.items);
+  for (const it of plan.items) if (isExam(it.text) && it.examId) names[it.examId] = cleanText(it.topic);
+  const all = new Map(), tested = new Set();
+  const subject = it => (it.examId ? names[it.examId] || it.examId : subjectOf(it.text, codes) || '');
+  const id = it => `${subject(it)}|${topicOf(it).toLowerCase()}`;
+  for (const it of plan.items) if (it.activity === 'test') tested.add(id(it));
+  for (const it of plan.items) {
+    if (isExam(it.text) || !topicOf(it) || (tested.has(id(it)) && it.activity !== 'test')) continue;
+    const k = `${id(it)}|${skillOf(it)}`;
+    const t = all.get(k) || { id: k, subject: subject(it), topic: topicOf(it), skill: skillOf(it), last: '', next: '' };
+    if (it.date <= today) t.last = it.date > t.last ? it.date : t.last;
+    else if (!t.next || it.date < t.next) t.next = it.date;
+    if (it.activity === 'test' && it.date <= today && !done[scoreKey(it)] && (!t.due || it.date < t.due)) { t.due = it.date; t.key = itemKey(it); }
+    all.set(k, t);
+  }
+  const rank = t => (t.key ? 0 : t.last ? 1 : 2);
+  return [...all.values()].sort((a, b) => rank(a) - rank(b)
+    || (a.key ? a.due.localeCompare(b.due) : a.last ? b.last.localeCompare(a.last) : a.next.localeCompare(b.next)) || a.topic.localeCompare(b.topic));
+}
+
 const pct = r => `${Math.round((r.marks / r.total) * 100)}%`;
 
 // What the outside AI needs to know to make a new timetable.

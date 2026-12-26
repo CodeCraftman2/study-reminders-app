@@ -44,3 +44,4 @@ jobs:
           gh release view "V$V" >/dev/null 2>&1 || gh release create "V$V" --draft --target "$GITHUB_SHA" --title "Study Reminders $V (test build)" --notes "Test build, signed with a test key. It cannot update a copy that is already installed: remove that one first, which also erases its plan and ticks. For a build that updates the installed app, use the Expo account (see README)."
           test "$(gh release view "V$V" --json isDraft --jq .isDraft)" = true
           gh release upload "V$V" out/* --clobber
+          gh release edit "V$V" --draft --target "$GITHUB_SHA"

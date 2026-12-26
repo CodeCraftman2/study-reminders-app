@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { ScrollView, View, Text, Pressable, Switch, StyleSheet, Platform, Alert, Modal, ActivityIndicator, useColorScheme } from 'react-native';
+import { ScrollView, View, Text, Pressable, Switch, StyleSheet, Platform, Alert, Modal, ActivityIndicator, useColorScheme, AppState } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as DocumentPicker from 'expo-document-picker';
@@ -76,6 +76,21 @@ export default function App() {
   const [done, setDone] = useState({});           // { [taskKey]: the day it was ticked }
   const [tab, setTab] = useState('plan');
   const doneRef = useRef({});
+
+  // The day changes at midnight and when the student comes back to an app left open.
+  const [today, setToday] = useState(() => iso(new Date()));
+  useEffect(() => {
+    let timer;
+    const check = () => {
+      clearTimeout(timer);
+      const now = new Date(), next = new Date(now); next.setHours(24, 0, 0, 50);
+      setToday(iso(now));
+      timer = setTimeout(check, next - now);
+    };
+    check();
+    const sub = AppState.addEventListener('change', st => { if (st === 'active') check(); });
+    return () => { clearTimeout(timer); sub.remove(); };
+  }, []);
 
   const refreshStatus = useCallback(async (res) => {
     const saved = await loadSaved();
@@ -163,7 +178,6 @@ export default function App() {
   };
 
   const events = useMemo(() => (plan ? buildEvents(plan, opts) : []), [plan, opts]);
-  const today = iso(new Date());
   const facts = useMemo(() => (plan ? planFacts(plan, done) : null), [plan, done]);
   const limits = { ...LIMITS, hoursPerDay: opts.hoursPerDay };
   const asking = plan ? unanswered(plan, done, check.missed, today) : [];

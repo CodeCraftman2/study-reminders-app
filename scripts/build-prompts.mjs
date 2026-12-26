@@ -1,7 +1,9 @@
 // Copies the prompts from self-test/*.md into src/prompts.js, so the app shows exactly what the docs say.
 // Run after editing a prompt: node scripts/build-prompts.mjs   (--check only compares)
 import { readFileSync, writeFileSync } from 'node:fs';
-const read = f => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+// A Windows checkout may have CRLF line endings. They are not a change to a prompt.
+const lf = text => text.replace(/\r\n/g, '\n');
+const read = f => lf(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
 const block = (text, after = '') => {
   const from = after ? text.indexOf(after) : 0;
   const m = from < 0 ? null : text.slice(from).match(/```text\n([\s\S]*?)\n```/);
@@ -15,6 +17,6 @@ for (const [skill, head] of [['Objective', 'Objective'], ['Grammar', 'Grammar an
 const out = `// Generated from self-test/*.md by scripts/build-prompts.mjs. Edit the .md files, not this one.\nexport const PROMPTS = ${JSON.stringify(prompts, null, 2)};\n`;
 const file = new URL('../src/prompts.js', import.meta.url);
 if (process.argv.includes('--check')) {
-  if (readFileSync(file, 'utf8') !== out) { console.error('src/prompts.js is out of date: run node scripts/build-prompts.mjs'); process.exit(1); }
+  if (lf(readFileSync(file, 'utf8')) !== out) { console.error('src/prompts.js is out of date: run node scripts/build-prompts.mjs'); process.exit(1); }
   console.log('prompts match');
 } else writeFileSync(file, out);

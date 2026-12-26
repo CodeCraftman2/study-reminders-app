@@ -10,6 +10,7 @@ import { nice, itemKey, SKILLS } from './parse';
 import { groupScores } from './planCheck';
 import { topicOf, alertText } from './planState';
 
+const WEB_THUMB = { activeThumbColor: '#fff' };   // only react-native-web knows this one
 const STATES = { ready: 'Ready', almost: 'Almost there', 'not-ready': 'Not ready', untested: 'Not tested', 'too-few': 'Too few questions' };
 
 export function PlanCheck({ alerts, ask, scores, noTimes, onMore, onScore, onAnswer, onClose, onSetTimes, c }) {
@@ -164,7 +165,10 @@ export function PromptSheet({ open, build, onClose, topics = [], c }) {
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
   const [topic, setTopic] = useState(''); const [picked, setPicked] = useState(null);
-  useEffect(() => { if (open) { setSkill(open.prompt); setText(build(open.prompt)); setNote(''); setTopic(''); setPicked(null); } }, [open]);
+  useEffect(() => { if (open) { setSkill(open.prompt); setText(build(open.prompt)); setNote(''); setTopic(''); setPicked(null); }
+    // Only when the sheet opens: a new `build` must not wipe the student's edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const use = (k, name, from) => { setSkill(k); setTopic(name); setPicked(from); setText(build(k, name, from)); setNote(''); };
   const copy = async () => { try { await Clipboard.setStringAsync(text); setNote('Copied. Paste it into your AI chat and attach your material.'); } catch { setNote('Could not copy. Try Share instead.'); } };
   const share = async () => { try { await Share.share({ message: text }); } catch (e) { setNote(e?.name === 'AbortError' ? '' : 'Could not open sharing. Try Copy instead.'); } };
@@ -189,7 +193,10 @@ export function ScoreSheet({ open, onClose, onSave, topics = [], c }) {
   const [f, setF] = useState({ topic: '', skill: 'General', marks: '', total: '', questions: '' });
   const [err, setErr] = useState('');
   const [picked, setPicked] = useState(null);
-  useEffect(() => { if (open) { setPicked(open.topic ? topics.find(t => t.skill === open.skill && t.topic.toLowerCase() === open.topic.toLowerCase() && (!open.subjectId || t.subjectId === open.subjectId)) || null : null); setF({ topic: open.topic || '', skill: open.skill || 'General', marks: '', total: '', questions: '' }); setErr(''); } }, [open]);
+  useEffect(() => { if (open) { setPicked(open.topic ? topics.find(t => t.skill === open.skill && t.topic.toLowerCase() === open.topic.toLowerCase() && (!open.subjectId || t.subjectId === open.subjectId)) || null : null); setF({ topic: open.topic || '', skill: open.skill || 'General', marks: '', total: '', questions: '' }); setErr(''); } 
+    // Only when the sheet opens, not when the topic list refreshes behind it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const set = k => v => setF(x => ({ ...x, [k]: v }));
   const oneTask = f.skill === 'Writing' || f.skill === 'Typing';
   const save = () => {
@@ -237,7 +244,7 @@ export function ImportSheet({ next, finished, warning, onCancel, onUse, c }) {
         {finished > 0 && (
           <View style={[s.askRow, { marginTop: 8 }]}>
             <Text style={[s.text, { flex: 1 }]}>Keep my {finished} finished task{finished > 1 ? 's' : ''}</Text>
-            <Switch value={keep} onValueChange={setKeep} trackColor={{ false: c.track, true: c.accent }} thumbColor="#fff" activeThumbColor="#fff" />
+            <Switch value={keep} onValueChange={setKeep} trackColor={{ false: c.track, true: c.accent }} thumbColor="#fff" {...WEB_THUMB} />
           </View>
         )}
         <Text style={[s.muted, { marginTop: 8 }]}>Your test scores always stay.</Text>
@@ -246,10 +253,10 @@ export function ImportSheet({ next, finished, warning, onCancel, onUse, c }) {
   );
 }
 
-const Head = ({ s, c, icon, title, tint }) => (
+const Head = ({ s, c, icon, title, tint = undefined }) => (
   <View style={s.head}><View style={s.headIcon}><Icon name={icon} size={16} color={tint || c.ink} /></View><Text style={s.h2}>{title}</Text></View>
 );
-const Small = ({ s, label, onPress, primary }) => (
+const Small = ({ s, label, onPress, primary = false }) => (
   <Pressable onPress={onPress} accessibilityRole="button" hitSlop={4} style={({ pressed }) => [s.btn, primary && s.btnOn, pressed && { opacity: 0.6 }]}><Text style={[s.btnText, primary && s.btnTextOn]}>{label}</Text></Pressable>
 );
 

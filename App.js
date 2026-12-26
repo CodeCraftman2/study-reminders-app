@@ -5,13 +5,14 @@ import { StatusBar } from 'expo-status-bar';
 import * as DocumentPicker from 'expo-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFonts, Inter_300Light, Inter_400Regular, Inter_500Medium, Inter_600SemiBold } from '@expo-google-fonts/inter';
-import { readSheet, parseCSV, pdfItemsToRows, buildFromTable, buildEvents, isExam, nice, iso, addMinutes, itemKey, scoreKey, cleanText, withKeys } from './src/parse';
+import { readSheet, parseCSV, pdfItemsToRows, buildFromTable, buildEvents, isExamItem, nice, iso, addMinutes, itemKey, scoreKey, cleanText, withKeys } from './src/parse';
 import { Icon, slotIconName, eventIconName } from './src/Icons';
 import { usePdfReader } from './src/PdfReader';
 import { ensurePermission, applySchedule, topUp, loadSaved, clearAll, sendTest } from './src/scheduler';
 import Dashboard, { CheckBox } from './src/Dashboard';
 import { GlassScreen, Glass } from './src/Glass';
 import { DARK, LIGHT, withFonts } from './src/theme';
+import { readSaved, setAside } from './src/store';
 import { KEYS, onWidgetTick, refreshWidget, addWidget } from './src/widget';
 import { examLoads, LIMITS } from './src/planCheck';
 import { planFacts, planTopics, unanswered, replacePlan, promptFor, currentAlerts, alertText } from './src/planState';
@@ -30,7 +31,7 @@ const confirm = (title, msg) => Platform.OS === 'web' ? Promise.resolve(window.c
 
 // Reads the picked file. Phones hand back different kinds of file links (file://, content://, names with
 // spaces, brackets or "–"), and each reading method fails on some of them, so try several in turn.
-const b64ToBytes = b64 => { const bin = global.atob(b64); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
+const b64ToBytes = b64 => { const bin = globalThis.atob(b64); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 async function readBytes(asset) {
   if (asset.file) return new Uint8Array(await asset.file.arrayBuffer());          // web
   const uris = [...new Set([asset.uri, (() => { try { return decodeURI(asset.uri); } catch { return asset.uri; } })()])];
@@ -56,7 +57,7 @@ export default function App() {
   const c = dark ? DARK : LIGHT;
   useEffect(() => { AsyncStorage.getItem(THEME_KEY).then(v => v && setThemePref(v)).catch(() => {}); }, []);
   const chooseTheme = v => { setThemePref(v); AsyncStorage.setItem(THEME_KEY, v).catch(() => {}); };
-  const s = useMemo(() => makeStyles(c, !!fontsLoaded), [dark, fontsLoaded]);
+  const s = useMemo(() => makeStyles(c, !!fontsLoaded), [c, fontsLoaded]);
   const pdf = usePdfReader();
 
   const [plan, setPlan] = useState(null);
@@ -83,7 +84,7 @@ export default function App() {
       clearTimeout(timer);
       const now = new Date(), next = new Date(now); next.setHours(24, 0, 0, 50);
       setToday(iso(now));
-      timer = setTimeout(check, next - now);
+      timer = setTimeout(check, next.getTime() - now.getTime());
     };
     check();
     const sub = AppState.addEventListener('change', st => { if (st === 'active') check(); });
@@ -91,7 +92,9 @@ export default function App() {
   }, []);
 
   const refreshStatus = useCallback(async (res) => {
-    const saved = await loadSaved();
+    let saved;
+    try { saved = await loadSaved(); }
+    catch { return setStatus({ scheduled: 0, total: 0, next: [], unread: true }); }   // reminders on the phone stay as they are
     let r = res;
     if (!r) {
       try { r = await topUp(doneRef.current); }
@@ -101,15 +104,20 @@ export default function App() {
     setStatus({ ...r, source: saved.source, next: saved.events.filter(e => e.when > stamp && !(e.key && doneRef.current[e.key])).slice(0, 3) });
   }, []);
 
-  useEffect(() => {
-    (async () => {
-      try { const p = JSON.parse(await AsyncStorage.getItem(PLAN_KEY)); if (p?.plan) { setPlan(withKeys(p.plan)); setOpts({ ...START_OPTS, ...p.opts }); setTab('progress'); } } catch {}
-      try { const d = JSON.parse(await AsyncStorage.getItem(DONE_KEY)) || {}; doneRef.current = d; setDone(d); } catch {}
-      try { const k = JSON.parse(await AsyncStorage.getItem(CHECK_KEY)); if (k) setCheck({ ...START_CHECK, ...k }); } catch {}
-      setLoaded(true);
-      refreshStatus();
-    })();
-  }, []);
+  // Nothing is saved until everything has been read, so a failed read can never overwrite progress.
+  const [unread, setUnread] = useState(null);
+  const load = useCallback(async () => {
+    let p, d, k;
+    try { p = await readSaved(PLAN_KEY, v => !v.plan || Array.isArray(v.plan.items)); d = await readSaved(DONE_KEY); k = await readSaved(CHECK_KEY); }
+    catch (e) { return setUnread(e); }
+    setUnread(null);
+    if (p?.plan) { setPlan(withKeys(p.plan)); setOpts({ ...START_OPTS, ...p.opts }); setTab('progress'); }
+    doneRef.current = d || {}; setDone(d || {});
+    if (k) setCheck({ ...START_CHECK, ...k });
+    setLoaded(true);
+    refreshStatus();
+  }, [refreshStatus]);
+  useEffect(() => { load(); }, [load]);
   useEffect(() => { if (plan) AsyncStorage.setItem(PLAN_KEY, JSON.stringify({ plan, opts })); }, [plan, opts]);
   useEffect(() => { if (loaded) AsyncStorage.setItem(CHECK_KEY, JSON.stringify(check)); }, [check, loaded]);
 
@@ -130,7 +138,8 @@ export default function App() {
   useEffect(() => {
     const take = d => { if (JSON.stringify(d) !== JSON.stringify(doneRef.current)) { doneRef.current = d; setDone(d); } };
     const off = onWidgetTick(take);
-    const sub = AppState.addEventListener('change', async st => { if (st === 'active' && loaded) try { take(JSON.parse(await AsyncStorage.getItem(DONE_KEY)) || {}); } catch {} });
+    const sub = AppState.addEventListener('change', async st => { if (st === 'active' && loaded) try { take(await readSaved(DONE_KEY) || {}); } catch {}   // keep what is on screen
+ });
     return () => { off(); sub.remove(); };
   }, [loaded]);
   // The widget shows what is saved, so redraw it a moment after anything it shows has changed.
@@ -184,7 +193,8 @@ export default function App() {
     doneRef.current = r.done; setDone(r.done); AsyncStorage.setItem(DONE_KEY, JSON.stringify(r.done));
     setCheck(k => ({ ...k, missed: {}, closed: [] }));
     try {
-      if ((await loadSaved()).events.length) await refreshStatus(await applySchedule(buildEvents(fresh, opts), fresh.source, r.done));
+      // If the old schedule cannot be read, reminders may be on: set the new ones.
+      if (await loadSaved().then(x => x.events.length > 0, () => true)) await refreshStatus(await applySchedule(buildEvents(fresh, opts), fresh.source, r.done));
       setMsg({ ok: true, text: `${incoming.skipped?.length ? `Skipped ${incoming.skipped.length} rows without a date or topic. ` : ''}Your new timetable is in.` });
     } catch (e) { setMsg({ ok: false, text: e.message }); }
   };
@@ -200,7 +210,7 @@ export default function App() {
   useEffect(() => {
     if (!loaded || !facts) return;
     setCheck(k => { const closed = k.closed.filter(id => foundIds.split('\n').includes(id)); return closed.length === k.closed.length ? k : { ...k, closed }; });
-  }, [foundIds, loaded]);
+  }, [foundIds, loaded, facts]);
   const noTimes = !!facts && facts.tasks.some(t => !t.done && !(t.minutes > 0));
   const incomingWarning = () => {
     const f = planFacts(incoming, {});
@@ -247,6 +257,20 @@ export default function App() {
   };
 
   if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: c.bg[0] }} />;
+  if (unread) return (
+    <SafeAreaProvider><GlassScreen c={c}><SafeAreaView style={[s.screen, { justifyContent: 'center', padding: 16 }]}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <Glass style={s.card}>
+        <Head s={s} c={c} icon="warn" title={unread.damaged ? 'Some saved data is damaged' : 'Your saved data could not be read'} />
+        <Text style={s.muted}>{unread.damaged ? `The app could not open your saved ${{ [PLAN_KEY]: 'timetable', [DONE_KEY]: 'ticks', [CHECK_KEY]: 'scores' }[unread.key]}. Nothing has been changed. You can try again, or start that part fresh. A copy of the damaged data is kept.` : 'Nothing has been changed. Please try again.'}</Text>
+        <View style={s.btnRow}>
+          <Btn s={s} label="Try again" onPress={load} />
+          {unread.damaged && <Btn s={s} label="Start that part fresh" onPress={async () => { try { await setAside(unread.key); } catch {} load(); }} />}
+        </View>
+      </Glass>
+    </SafeAreaView></GlassScreen></SafeAreaProvider>
+  );
+  if (!loaded) return <View style={{ flex: 1, backgroundColor: c.bg[0] }} />;
 
   const sw = { trackColor: { false: c.track, true: c.accent }, thumbColor: '#fff', activeThumbColor: '#fff' };
 
@@ -289,7 +313,12 @@ export default function App() {
             {/* Reminders status */}
             <Glass style={s.card}>
               <Head s={s} c={c} icon="reminders" title="Active reminders" />
-              {!status ? <ActivityIndicator color={c.accent} /> : status.total ? (
+              {!status ? <ActivityIndicator color={c.accent} /> : status.unread ? (
+                <>
+                  <Text style={s.muted}>Your saved reminders could not be read. The ones already set on this phone stay on. Try again, or turn reminders on again to set them fresh.</Text>
+                  <View style={s.btnRow}><Btn s={s} label="Try again" onPress={() => refreshStatus()} /></View>
+                </>
+              ) : status.total ? (
                 <>
                   <View style={s.statusLine}>
                     <Text style={s.bigNum}>{status.web ? status.total : status.scheduled}</Text>
@@ -342,7 +371,7 @@ export default function App() {
                       <TimeChip s={s} time={sl.time} onPress={() => setEditing({ kind: 'slot', index: i, time: sl.time })} />
                       <Switch {...sw} value={sl.on} onValueChange={v => update(n => { n.slots[i].on = v; })} />
                     </View>
-                    {plan.items.some(it => it.slot === i && it.minutes == null && !isExam(it.text)) && (
+                    {plan.items.some(it => it.slot === i && it.minutes == null && !isExamItem(it)) && (
                       <View style={[s.pills, { marginTop: 8 }]}>
                         {MINUTE_STEPS.map(m => (
                           <Pressable key={m} onPress={() => update(n => { n.slots[i].minutes = m; })} style={[s.pill, sl.minutes === m && s.pillOn]} accessibilityLabel={`${cleanText(sl.short)} takes ${m} minutes`}>
@@ -380,29 +409,29 @@ export default function App() {
                 <Glass style={s.card}>
                   <Head s={s} c={c} icon="plan" title="Your schedule" step="03"
                     right={<View style={s.inline}><Text style={s.muted}>Past</Text><Switch {...sw} value={showPast} onValueChange={setShowPast} /></View>} />
-                  <Text style={[s.muted, { marginBottom: 12 }]}>Tick a task when it's done. Tap a time to change it, or the bell to mute that reminder.</Text>
+                  <Text style={[s.muted, { marginBottom: 12 }]}>Tick a task when it’s done. Tap a time to change it, or the bell to mute that reminder.</Text>
                   {days.map(({ date, ks }) => {
                     const its = ks.map(k => plan.items[k]);
-                    const exam = its.some(i => isExam(i.text));
-                    const nDone = its.filter(i => done[itemKey(i)]).length, allDone = nDone === its.length;
+                    const exam = its.some(i => isExamItem(i));
+                    const study = its.filter(i => !isExamItem(i)), nDone = study.filter(i => done[itemKey(i)]).length, allDone = study.length > 0 && nDone === study.length;
                     return (
-                      <View key={date} style={[s.day, exam && s.examDay, date < today && allDone && { opacity: 0.55 }]}>
+                      <View key={date} style={[s.day, exam && s.examDay, date < today && (allDone || !study.length) && { opacity: 0.55 }]}>
                         <View style={s.dayHead}>
                           <Text style={s.dayTitle}>{nice(date)}{date === today ? ' · Today' : ''}</Text>
                           <View style={s.inline}>
                             {exam && <View style={s.tag}><Icon name="exam" size={12} color={c.examInk} /><Text style={[s.tagText, { color: c.examInk }]}>Exam</Text></View>}
                             {!!its[0].phase && !exam && <View style={s.tag}><Text style={s.tagText}>{its[0].phase}</Text></View>}
-                            {allDone ? <Icon name="dayDone" size={18} color={c.accent} /> : <Text style={s.dayCount}>{nDone}/{its.length}</Text>}
+                            {allDone ? <Icon name="dayDone" size={18} color={c.accent} /> : study.length > 0 && <Text style={s.dayCount}>{nDone}/{study.length}</Text>}
                           </View>
                         </View>
-                        <View style={s.dayTrack}><View style={[s.dayFill, { width: `${(nDone / its.length) * 100}%` }]} /></View>
+                        {study.length > 0 && <View style={s.dayTrack}><View style={[s.dayFill, { width: `${(nDone / study.length) * 100}%` }]} /></View>}
                         {ks.map(k => {
                           const it = plan.items[k]; const sl = plan.slots[it.slot]; const on = it.on && sl.on;
                           const isDone = !!done[itemKey(it)];
                           return (
                             <View key={k} style={s.item}>
                               <CheckBox checked={isDone} onPress={() => toggleDone(itemKey(it))} c={c} />
-                              <Icon name={isExam(it.text) ? 'exam' : slotIconName(it.slot)} size={16} color={on ? c.mute : c.faint} />
+                              <Icon name={isExamItem(it) ? 'exam' : slotIconName(it.slot)} size={16} color={on ? c.mute : c.faint} />
                               <Pressable onPress={() => setEditing({ kind: 'item', index: k, time: it.time || sl.time })} hitSlop={6}>
                                 <Text style={[s.itemTime, it.time && s.itemTimeCustom, !on && s.off]}>{it.time || sl.time}</Text>
                               </Pressable>
@@ -456,7 +485,7 @@ export default function App() {
   );
 }
 
-const Head = ({ s, c, icon, title, step, right }) => (
+const Head = ({ s, c, icon, title, step = undefined, right = undefined }) => (
   <View style={s.head}>
     <View style={s.iconChip}><Icon name={icon} size={16} color={c.ink} /></View>
     <View style={{ flex: 1 }}>

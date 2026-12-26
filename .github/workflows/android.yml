@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - run: npm ci
-      - run: npm test
+      - run: npm run check   # lint, types and tests
       - run: npx expo prebuild --platform android --no-install
         env: { CI: 1 }
       - name: Build APK and AAB

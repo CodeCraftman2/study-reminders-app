@@ -45,7 +45,7 @@ const MAP = {
   slot0: Sunrise, slot1: Target, slot2: Leaf, slot3: Star, slot4: Zap, slot5: Circle,
 };
 
-export function Icon({ name, size = 20, color = '#000', strokeWidth = 1.6, style }) {
+export function Icon({ name, size = 20, color = '#000', strokeWidth = 1.6, style = undefined }) {
   const C = MAP[name] || Circle;
   return <C size={size} color={color} strokeWidth={strokeWidth} style={style} />;
 }

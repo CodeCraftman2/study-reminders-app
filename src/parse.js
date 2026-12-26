@@ -14,19 +14,21 @@ export const stripEmoji = s => norm(String(s ?? '').replace(EMOJI_RE, ''));
 export const cleanText = s => norm(String(s ?? '').replace(EMOJI_RE, ' · '))
   .replace(/(\s*·\s*)+/g, ' · ').replace(/^\s*·\s*|\s*·\s*$/g, '').trim();
 export const isExam = t => /📝|\bEXAM\b/.test(t);
+// Exams are dates to work towards, not study tasks. Every count in the app and the widget leaves them out.
+export const isExamItem = it => (it.activity ? it.activity === 'exam' : isExam(it.text));
 
 /* ---------- dates & times ---------- */
 const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const ymd = (y, m, d) => { const t = new Date(y, m, d); return t.getMonth() === m && t.getDate() === d ? t : null; };
 function guessYear(m, now = new Date()) { let y = now.getFullYear(); if (m < now.getMonth() - 6) y++; else if (m > now.getMonth() + 6) y--; return y; }
 export function parseDate(v) {
-  if (v instanceof Date && !isNaN(v)) return new Date(v.getFullYear(), v.getMonth(), v.getDate());
+  if (v instanceof Date && !isNaN(v.getTime())) return new Date(v.getFullYear(), v.getMonth(), v.getDate());
   if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5)); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
   const s = norm(v).toLowerCase(); if (!s) return null;
   const wd = '(?:[a-z]{3,9}\\.?,?\\s+)?';
   let m;
-  if ((m = s.match(new RegExp('^' + wd + '(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})\\b')))) return ymd(+m[1], m[2] - 1, +m[3]);
-  if ((m = s.match(new RegExp('^' + wd + '(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{2,4})\\b')))) { let y = +m[3]; if (y < 100) y += 2000; return ymd(y, m[2] - 1, +m[1]); }
+  if ((m = s.match(new RegExp('^' + wd + '(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})\\b')))) return ymd(+m[1], +m[2] - 1, +m[3]);
+  if ((m = s.match(new RegExp('^' + wd + '(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{2,4})\\b')))) { let y = +m[3]; if (y < 100) y += 2000; return ymd(y, +m[2] - 1, +m[1]); }
   if ((m = s.match(new RegExp('^' + wd + '(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-]+([a-z]{3,9})\\.?,?(?:[\\s\\-]+(\\d{4}))?(?![a-z])')))) {
     const mo = MON[m[2].slice(0, 3)]; if (mo != null) return ymd(m[3] ? +m[3] : guessYear(mo), mo, +m[1]);
   }
@@ -254,7 +256,7 @@ export function buildEvents(plan, { preMin = 10, brief = true, briefTime = '07:3
   for (const it of plan.items) {
     const s = plan.slots[it.slot]; if (!it.on || !s.on) continue;
     const t = it.time || s.time; const name = stripEmoji(s.short) || 'Task';
-    const exam = isExam(it.text);
+    const exam = isExamItem(it);
     const body = cleanText(it.text);
     events.push({ id: `${it.date}-${t}-${itemKey(it)}`, ref: `main|${itemKey(it)}`, key: itemKey(it), slot: it.slot, date: it.date, time: t, icon: exam ? '📝' : firstEmoji(s.short),
       title: `${exam ? 'EXAM DAY · ' : ''}${name} · ${t}`, body });
@@ -296,7 +298,7 @@ export function progressStats(plan, done, today) {
   const isDone = it => !!done[itemKey(it)];
   // Subject and exam are separate. Files without a subject_id show progress by exam; only files with neither
   // get subjects guessed from capital letters.
-  const work = plan.items.filter(it => !isExam(it.text));
+  const work = plan.items.filter(it => !isExamItem(it));
   const list = field => [...new Set(work.map(it => it[field]).filter(Boolean))];
   const subjectIds = list('subjectId'), examIds = list('examId');
   const guess = !subjectIds.length && !examIds.length;
@@ -306,34 +308,37 @@ export function progressStats(plan, done, today) {
   const byDate = new Map(), bySubject = new Map(subjects.map(s => [s, { name: s, total: 0, done: 0 }])), byPhase = new Map();
   for (const it of plan.items) {
     const d = byDate.get(it.date) || { date: it.date, total: 0, done: 0, exam: false, phase: it.phase, items: [] };
-    d.total++; if (isDone(it)) d.done++; if (isExam(it.text)) d.exam = true; d.items.push(it);
-    byDate.set(it.date, d);
+    d.items.push(it); byDate.set(it.date, d);
+    if (isExamItem(it)) { d.exam = true; continue; }
+    d.total++; if (isDone(it)) d.done++;
     const sub = subjectFor(it);
-    if (sub && bySubject.has(sub) && !isExam(it.text)) { const s = bySubject.get(sub); s.total++; if (isDone(it)) s.done++; }
+    if (sub && bySubject.has(sub)) { const s = bySubject.get(sub); s.total++; if (isDone(it)) s.done++; }
     if (it.phase) { const p = byPhase.get(it.phase) || { name: it.phase, total: 0, done: 0 }; p.total++; if (isDone(it)) p.done++; byPhase.set(it.phase, p); }
   }
   const days = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-  const total = plan.items.length, doneCount = plan.items.filter(isDone).length;
+  const studyDays = days.filter(d => d.total > 0);   // a day with only an exam neither breaks nor adds to anything
+  const total = work.length, doneCount = work.filter(isDone).length;
   const complete = d => d.total > 0 && d.done === d.total;
   // Streak: consecutive fully-completed days ending today (or yesterday, if today isn't finished yet).
   let streak = 0;
-  const past = days.filter(d => d.date <= today);
+  const past = studyDays.filter(d => d.date <= today);
   let i = past.length - 1;
   if (i >= 0 && past[i].date === today && !complete(past[i])) i--;
   for (; i >= 0 && complete(past[i]); i--) streak++;
   const subjectPct = name => { const s = bySubject.get(name); return s && s.total ? s.done / s.total : 0; };
-  const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 864e5);
+  const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00').getTime() - new Date(a + 'T00:00').getTime()) / 864e5);
   return {
     total, done: doneCount, pct: total ? doneCount / total : 0,
     today: byDate.get(today) || null,
-    days, fullDays: days.filter(complete).length,
-    dueSoFar: plan.items.filter(it => it.date <= today).length,
-    overdue: plan.items.filter(it => it.date < today && !isDone(it)),
+    days, studyDays: studyDays.length, fullDays: studyDays.filter(complete).length,
+    daysSoFar: past.length,
+    dueSoFar: work.filter(it => it.date <= today).length,
+    overdue: work.filter(it => it.date < today && !isDone(it)),
     streak,
     subjects: [...bySubject.values()].filter(s => s.total),
     examGroups: count('examId', examIds),
     phases: [...byPhase.values()],
-    exams: plan.items.filter(it => isExam(it.text) && it.date >= today).map(it => {
+    exams: plan.items.filter(it => isExamItem(it) && it.date >= today).map(it => {
       const sub = subjectFor(it);
       return { date: it.date, subject: sub || stripEmoji(it.text), daysLeft: daysBetween(today, it.date), prep: sub ? subjectPct(sub) : null };
     }),

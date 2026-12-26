@@ -5,7 +5,7 @@ import Svg, { Path } from 'react-native-svg';
 import { Glass } from './Glass';
 import { Icon, slotIconName } from './Icons';
 import { withFonts } from './theme';
-import { progressStats, itemKey, isExam, nice, cleanText, iso } from './parse';
+import { progressStats, itemKey, isExamItem, nice, cleanText, iso } from './parse';
 
 const alpha = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, '0');
 const pct = x => `${Math.round(x * 100)}`;
@@ -54,14 +54,14 @@ function TaskRow({ it, plan, done, onToggle, c, s }) {
   return (
     <View style={s.task}>
       <CheckBox checked={on} onPress={() => onToggle(key)} c={c} />
-      <Icon name={isExam(it.text) ? 'exam' : slotIconName(it.slot)} size={18} color={c.mute} />
+      <Icon name={isExamItem(it) ? 'exam' : slotIconName(it.slot)} size={18} color={c.mute} />
       <Text style={s.taskTime}>{it.time || sl.time}</Text>
       <Text style={[s.taskText, on && s.taskDone]}>{cleanText(it.text)}</Text>
     </View>
   );
 }
 
-const Head = ({ icon, title, s, c, right }) => (
+const Head = ({ icon, title, s, c, right = undefined }) => (
   <View style={s.head}>
     <View style={s.headIcon}><Icon name={icon} size={16} color={c.ink} /></View>
     <Text style={s.h2}>{title}</Text>
@@ -73,8 +73,7 @@ const Head = ({ icon, title, s, c, right }) => (
 function summary(plan, done, today) {
   const work = [], exams = [];
   for (const it of plan.items) {
-    const exam = it.activity ? it.activity === 'exam' : isExam(it.text);
-    if (!exam) { work.push(it); continue; }
+    if (!isExamItem(it)) { work.push(it); continue; }
     if (it.date < today) continue;
     const name = cleanText(it.topic || it.text).replace(/^EXAM\s*[:–-]?\s*/i, '') || 'Exam';
     const days = Math.round((Date.parse(it.date + 'T00:00Z') - Date.parse(today + 'T00:00Z')) / 86400000);
@@ -170,7 +169,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
       const now = new Date(), next = new Date(now);
       next.setHours(24, 0, 0, 50);
       setToday(iso(now));
-      timer = setTimeout(refresh, next - now);
+      timer = setTimeout(refresh, next.getTime() - now.getTime());
     };
     refresh();
     const sub = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
@@ -204,7 +203,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
   }, [st.days]);
 
   const selDay = st.days.find(d => d.date === sel);
-  const overdue = st.overdue.filter(it => it.activity ? it.activity !== 'exam' : !isExam(it.text));
+  const overdue = st.overdue;
   const behind = overdue.length;
   const { todayDone, todayTotal } = data;
 
@@ -218,7 +217,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
       <View style={s.tiles}>
         <Tile s={s} c={c} icon="streak" value={`${st.streak}`} unit={st.streak === 1 ? 'day' : 'days'} label="Streak" />
         <Tile s={s} c={c} icon="today" value={`${todayDone}/${todayTotal}`} label="Today" />
-        <Tile s={s} c={c} icon="trophy" value={`${st.fullDays}`} unit={`/ ${st.days.length}`} label="Days complete" />
+        <Tile s={s} c={c} icon="trophy" value={`${st.fullDays}`} unit={`/ ${st.studyDays}`} label="Days complete" />
         <Tile s={s} c={c} icon="behind" value={`${behind}`} label="Behind" warn={behind > 0} />
       </View>
 
@@ -272,7 +271,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
         {selDay && (
           <View style={s.selBox}>
             <Text style={s.selTitle}>{nice(selDay.date)}{selDay.date === today ? ' · Today' : ''}</Text>
-            <Text style={[s.muted, { marginBottom: 4 }]}>{selDay.done}/{selDay.total} done{selDay.phase ? ` · ${selDay.phase}` : ''}</Text>
+            <Text style={[s.muted, { marginBottom: 4 }]}>{selDay.total ? `${selDay.done}/${selDay.total} done` : 'Exam day'}{selDay.phase ? ` · ${selDay.phase}` : ''}</Text>
             {selDay.items.map(it => <TaskRow key={it.id} it={it} plan={plan} done={done} onToggle={onToggle} c={c} s={s} />)}
           </View>
         )}
@@ -300,7 +299,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
   );
 }
 
-const Tile = ({ s, c, icon, value, unit, label, warn }) => (
+const Tile = ({ s, c, icon, value, unit = undefined, label, warn = false }) => (
   <Glass style={s.tile} radius={20}>
     <View style={s.tileTop}><Text style={s.tileLabel}>{label}</Text><Icon name={icon} size={16} color={warn ? c.bad : c.mute} /></View>
     <Text style={[s.tileValue, warn && { color: c.bad }]}>{value}{unit ? <Text style={s.tileUnit}> {unit}</Text> : null}</Text>

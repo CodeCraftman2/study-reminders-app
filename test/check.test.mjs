@@ -9,7 +9,7 @@ globalThis.__phone = phone;
 const stub = code => 'data:text/javascript,' + encodeURIComponent(code);
 const STUBS = {
   'react-native': stub('export const Platform = { OS: "android" };'),
-  '@react-native-async-storage/async-storage': stub('const s = __phone.store; export default { getItem: async k => s[k] ?? null, setItem: async (k, v) => { s[k] = v; }, removeItem: async k => { delete s[k]; } };'),
+  '@react-native-async-storage/async-storage': stub('const s = __phone.store; export default { getItem: async k => { if (__phone.readFail && __phone.readFail(k)) throw new Error("disk busy"); return s[k] ?? null; }, setItem: async (k, v) => { s[k] = v; }, removeItem: async k => { delete s[k]; } };'),
   'expo-notifications': stub(`const p = __phone;
     export const setNotificationHandler = () => {}, setNotificationChannelAsync = async () => {};
     export const AndroidImportance = {}, AndroidNotificationVisibility = {}, AndroidNotificationPriority = {}, SchedulableTriggerInputTypes = { DATE: 'date' };
@@ -28,7 +28,10 @@ const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso, progressS
 const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, groupScores, alerts } = await import('../src/planCheck.js');
 const { planFacts, planTopics, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
 const { widgetModel } = await import('../src/widget/model.js');
-const { applySchedule, topUp } = await import('../src/scheduler.js');
+const { applySchedule, topUp, clearAll } = await import('../src/scheduler.js');
+const { KEYS, tick, widgetState, chooseTab } = await import('../src/widget/state.js');
+const { createRequests } = await import('../src/requests.js');
+const { readSaved, setAside } = await import('../src/store.js');
 
 const T = '2027-01-01';
 const mk = (n, minutes, extra = {}) => ({ date: addDays(T, n), minutes, done: false, ...extra });
@@ -178,4 +181,84 @@ const ofTask = k => [...phone.list.keys()].filter(id => id.includes(k)).map(id =
 assert.equal(res.failed, 1); assert.deepEqual(ofTask('r3'), ['09:00']); assert.deepEqual(ofTask('r4'), ['08:00']);
 phone.failOn = null; await topUp({}); assert.deepEqual(ofTask('r4'), ['09:00']);
 await Promise.all([topUp({}), topUp({ 'id:r3': true })]); assert.equal([...phone.list.keys()].filter(k => k.includes('r3')).length, 0);
+
+/* #1 an unreadable schedule must not cancel anything */
+const SCHEDULE = 'study-reminders/schedule';
+const kept = [...phone.list.keys()], good = phone.store[SCHEDULE];
+for (const bad of ['{oops', '[]', '{"events":5}']) {
+  phone.store[SCHEDULE] = bad;
+  await assert.rejects(topUp({}), { name: 'StoreError', damaged: true });
+  assert.deepEqual([...phone.list.keys()], kept);
+}
+phone.store[SCHEDULE] = good; phone.readFail = k => k === SCHEDULE;
+await assert.rejects(topUp({}), { name: 'StoreError', damaged: false });
+assert.deepEqual([...phone.list.keys()], kept);
+phone.readFail = null; await topUp({});                                   // it works again by itself
+phone.store[SCHEDULE] = '{oops'; await clearAll(); assert.equal(phone.list.size, 0);   // "Remove all" still removes
+
+/* #2 a widget tick never overwrites ticks it could not read */
+const five = JSON.stringify({ a: T, b: T, c: T });
+phone.store[KEYS.done] = five; phone.readFail = k => k === KEYS.done;
+await assert.rejects(tick('d'), { name: 'StoreError' }); assert.equal(phone.store[KEYS.done], five);
+phone.readFail = null; phone.store[KEYS.done] = '{"a":';
+await assert.rejects(tick('d'), { damaged: true }); assert.equal(phone.store[KEYS.done], '{"a":');
+await assert.rejects(widgetState(1), { damaged: true });
+await setAside(KEYS.done); assert.equal(await readSaved(KEYS.done), null); assert.equal(phone.store[KEYS.done + '/damaged'], '{"a":');
+await tick('d'); assert.deepEqual(Object.keys(JSON.parse(phone.store[KEYS.done])), ['d']);   // the first tick ever
+await Promise.all([tick('e'), tick('f')]); assert.deepEqual(Object.keys(JSON.parse(phone.store[KEYS.done])), ['d', 'e', 'f']);
+
+/* #3 "All done" only when it is */
+const everything = Object.fromEntries(p.items.map(i => [itemKey(i), T]));
+const late = wm({ today: '2028-01-01' });
+assert.deepEqual([late.next.late, late.next.title, late.next.others, late.behind], [true, 'Policy essay', 3, 4]);
+assert.equal(wm({ today: '2028-01-01', done: everything }).next, undefined);
+const soon = wm({ today: '2026-12-01' }); assert.deepEqual([soon.next.late, soon.behind], [false, 0]);
+
+/* #4 one rule for totals in the app and the widget: exams are not tasks */
+const only = keep => ({ ...p, items: p.items.filter(keep) }), isEx = i => i.activity === 'exam';
+for (const [pl, total] of [[p, 4], [only(isEx), 0], [only(i => !isEx(i)), 4]]) for (const d of [{}, { 'id:t1': T, 'id:x1': T }, everything]) {
+  const app = progressStats(pl, d, '2027-01-02'), wid = wm({ plan: pl, done: d });
+  assert.equal(app.total, total);
+  assert.deepEqual([app.done, app.total, app.pct], [wid.overall.done, wid.overall.total, wid.overall.share]);
+  assert.deepEqual([app.streak, app.fullDays, app.studyDays], [wid.streak, wid.fullDays, wid.studyDays]);
+}
+assert.equal(progressStats(p, { 'id:t1': T, 'id:t2': T, 'id:t3': T, 'id:t4': T }, '2027-01-20').pct, 1);
+
+/* #5 exam days neither break a streak nor count as study days */
+const run3 = buildFromTable(parseCSV(`task_id,exam_id,date,minutes,topic,skill,activity
+s1,E,2027-01-01,30,One,General,study
+e1,E,2027-01-02,60,Paper 1,General,exam
+s2,F,2027-01-03,30,Two,General,study
+e2,F,2027-01-03,60,Paper 2,General,exam
+s3,F,2027-01-04,30,Three,General,study`), 'r');
+const ticks = { 'id:s1': T, 'id:s2': T, 'id:s3': T };
+const st5 = progressStats(run3, ticks, '2027-01-04');
+assert.deepEqual([st5.streak, st5.fullDays, st5.studyDays, st5.daysSoFar], [3, 3, 3, 3]);
+assert.equal(progressStats(run3, { 'id:s1': T, 'id:s3': T }, '2027-01-04').streak, 1);
+
+/* #6 past exams are not "no exam" */
+assert.deepEqual(['2027-01-14', '2027-01-15', '2027-01-16'].map(today => { const m = wm({ today }); return m.exam ? m.exam.days : m.noExam; }), [1, 0, 'No upcoming exams']);
+assert.equal(wm({ plan: only(i => !isEx(i)) }).noExam, 'No exam in this plan');
+
+/* #7 layouts without tabs show today, or the whole plan by name, whatever tab is saved. Each widget keeps its own tab */
+const some = { 'id:t1': T };
+assert.deepEqual(['past', 'today', 'overall'].map(tab => wm({ tab, done: some }).compact), Array(3).fill({ share: 0, scope: 'today' }));
+assert.notEqual(wm({ tab: 'past', done: some }).share, wm({ tab: 'today', done: some }).share);
+assert.deepEqual(wm({ today: '2027-01-05', done: some }).compact, { share: 0.25, scope: 'plan' });
+await chooseTab(1, 'past'); await chooseTab(2, 'overall');
+assert.deepEqual([(await widgetState(1)).tab, (await widgetState(2)).tab, (await widgetState(3)).tab], ['past', 'overall', 'today']);
+
+/* #8 PDF answers and timers belong to their own request */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const q8 = createRequests(60, 'timed out'), sent = [];
+const first = q8.start(id => sent.push(id)); q8.settle({ id: sent[0], ok: true, pages: ['A'] }); assert.deepEqual(await first, ['A']);
+await wait(35);
+const second = q8.start(id => sent.push(id)); await wait(40);            // A's 60 ms are over, B's are not
+assert.equal(q8.settle({ id: sent[0], ok: true, pages: ['late A'] }), false);
+q8.settle({ id: sent[1], ok: true, pages: ['B'] }); assert.deepEqual(await second, ['B']);
+const third = q8.start(id => sent.push(id)); await assert.rejects(third, /timed out/);
+const fourth = q8.start(id => sent.push(id)); assert.equal(q8.settle({ id: sent[2], ok: true, pages: ['late C'] }), false);
+q8.settle({ id: sent[3], ok: false, error: 'not a PDF' }); await assert.rejects(fourth, /not a PDF/);
+await assert.rejects(q8.start(() => { throw new Error('not ready'); }), /not ready/);
+
 console.log('all checks passed');

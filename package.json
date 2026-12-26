@@ -1,6 +1,6 @@
 {
   "name": "study-reminders-mobile",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "main": "index.js",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
@@ -32,7 +32,16 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node test/check.test.mjs && node scripts/build-prompts.mjs --check"
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "test": "node test/check.test.mjs && node scripts/build-prompts.mjs --check && node test/line-endings.test.mjs"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~58.0.0",
+    "typescript": "^6.0.3"
+  }
 }

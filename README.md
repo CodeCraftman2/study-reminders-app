@@ -31,6 +31,8 @@ There is one widget. Press and hold it, then drag its edges; it shows what fits:
 | 4×4 | Past, Today and Overall tabs, progress, streak, behind, ready topics, countdown |
 | 4×6 | the same, with the task list and the timetable alert |
 
+Sizes with tabs show the tab you chose. Smaller sizes always show today; on a day without tasks the ring says "of plan" and shows the whole plan.
+
 Tap a circle to tick a task without opening the app; its reminders stop too. The widget uses the theme you chose in the app: light, dark, or the same as the phone. It refreshes when something changes in the app, and about every 30 minutes otherwise, so a new day can appear a little after midnight.
 
 ## What the app tells you
@@ -46,6 +48,8 @@ For each exam, it compares the work left with the study time left:
 It also speaks up after two missed days in a row, a score below 50%, or a planned test with no score. An alert you close comes back only when the situation changes.
 
 A topic is **Ready** when its last two test days were both above 80%. If you take several tests in one day, the lowest counts. A test needs at least 5 questions to count, except writing and typing.
+
+Exams are dates, not tasks: they are left out of progress, streaks and full days, in the app and in the widget.
 
 These limits are design choices, not proven formulas. They are in `src/planCheck.js`.
 
@@ -78,7 +82,7 @@ Older files with a "Date" column and one column per task type also work. They ha
 ```bash
 npm install
 npx expo start     # scan the QR code with Expo Go
-npm test
+npm run check      # lint, types and tests; or npm run lint, npm run typecheck, npm test
 ```
 In Windows PowerShell, use `npx.cmd` if `npx` is blocked.
 
@@ -90,7 +94,8 @@ In Windows PowerShell, use `npx.cmd` if `npx` is blocked.
 | `src/planCheck.js`, `src/planState.js` | Offline rules, and what goes into the prompts |
 | `src/parse.js` | Reading files, building reminders |
 | `src/scheduler.js` | Phone notifications |
-| `src/widget/` | Home screen widget: `model.js` (numbers), `layout.js` (drawing), `index.js` (taps and updates). Icons: `node scripts/build-widget-icons.mjs` |
+| `src/store.js` | Reading saved data safely: a failed read never counts as "nothing saved" |
+| `src/widget/` | Home screen widget: `model.js` (numbers), `layout.js` (drawing), `state.js` (what it reads and saves), `index.js` (taps and updates). Icons: `node scripts/build-widget-icons.mjs` |
 | `self-test/` | The prompts. After editing one, run `node scripts/build-prompts.mjs` |
 
 **Builds.** A push to `app-v2` builds a test APK and AAB on GitHub and puts them in a draft release. Raise the version in `app.json` first if the last one is already published.

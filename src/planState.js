@@ -1,5 +1,5 @@
 // Connects the saved plan, ticks and scores to the offline checks and the prompts.
-import { itemKey, scoreKey, isExam, nice, detectSubjects, subjectOf, stripEmoji, cleanText, SKILLS } from './parse';
+import { itemKey, scoreKey, isExamItem, nice, detectSubjects, subjectOf, stripEmoji, cleanText, SKILLS } from './parse';
 import { addDays, groupScores, alerts, LIMITS } from './planCheck';
 import { PROMPTS } from './prompts';
 
@@ -11,13 +11,13 @@ export const topicOf = it => cleanText(it.topic || it.text.replace(/\[[^\]]*\]|\
 
 export function planFacts(plan, done) {
   const subjects = detectSubjects(plan.items);
-  const work = plan.items.filter(it => !isExam(it.text));
+  const work = plan.items.filter(it => !isExamItem(it));
   const tasks = work.map(it => ({
     key: itemKey(it), date: it.date, minutes: minutesOf(it, plan), done: !!done[itemKey(it)],
     doneOn: !done[itemKey(it)] ? null : typeof done[itemKey(it)] === 'string' ? done[itemKey(it)] : it.date,
     examId: it.examId, deadline: it.deadline, subject: subjectOf(it.text, subjects) || '',
   }));
-  const exams = plan.items.filter(it => isExam(it.text)).map(it => ({
+  const exams = plan.items.filter(it => isExamItem(it)).map(it => ({
     examId: it.examId, date: it.date, subject: (!it.examId && subjectOf(it.text, subjects)) || cleanText(it.topic || stripEmoji(it.text)),
   }));
   // A plan with no exam in it still has to fit before its last day ends.
@@ -27,7 +27,7 @@ export function planFacts(plan, done) {
 }
 
 // Past tasks with no tick and no "Not done" answer yet.
-export const unanswered = (plan, done, missed, today) => plan.items.filter(it => it.date < today && !isExam(it.text) && it.activity !== 'test' && !done[itemKey(it)] && !missed[itemKey(it)]);
+export const unanswered = (plan, done, missed, today) => plan.items.filter(it => it.date < today && !isExamItem(it) && it.activity !== 'test' && !done[itemKey(it)] && !missed[itemKey(it)]);
 
 // Puts a new timetable in place of the old one. Ticks follow a task only if it is the same task.
 export function replacePlan(oldPlan, newPlan, done, keepFinished) {
@@ -66,14 +66,14 @@ export function replacePlan(oldPlan, newPlan, done, keepFinished) {
 export function planTopics(plan, done, today) {
   if (!plan) return [];
   const names = {}, codes = detectSubjects(plan.items);
-  for (const it of plan.items) if (isExam(it.text) && it.examId) names[it.examId] = cleanText(it.topic);
+  for (const it of plan.items) if (isExamItem(it) && it.examId) names[it.examId] = cleanText(it.topic);
   const all = new Map(), tested = new Set();
   const exam = it => (it.examId ? names[it.examId] || it.examId : '');
   const subject = it => it.subjectId || (it.examId ? '' : subjectOf(it.text, codes) || '');
   const id = it => `${it.examId || ''}|${subject(it)}|${topicOf(it).toLowerCase()}`;
   for (const it of plan.items) if (it.activity === 'test') tested.add(id(it));
   for (const it of plan.items) {
-    if (isExam(it.text) || !topicOf(it) || (tested.has(id(it)) && it.activity !== 'test')) continue;
+    if (isExamItem(it) || !topicOf(it) || (tested.has(id(it)) && it.activity !== 'test')) continue;
     const k = `${id(it)}|${skillOf(it)}`;
     const t = all.get(k) || { id: k, exam: exam(it), examId: it.examId || '', subject: subject(it), subjectId: it.subjectId || '', topic: topicOf(it), skill: skillOf(it), last: '', next: '' };
     if (it.date <= today) t.last = it.date > t.last ? it.date : t.last;
@@ -91,7 +91,7 @@ const pct = r => `${Math.round((r.marks / r.total) * 100)}%`;
 // What the outside AI needs to know to make a new timetable.
 export function statusText({ plan, done, scores, today, reason }) {
   const line = it => [it.tid || itemKey(it), it.examId || '-', it.subjectId || '-', topicOf(it), skillOf(it), it.activity || 'study', it.date, `${minutesOf(it, plan) || '?'} min`].join(' | ');
-  const work = plan.items.filter(it => !isExam(it.text));
+  const work = plan.items.filter(it => !isExamItem(it));
   const part = (title, list) => `${title} (${list.length}):\n${list.length ? list.join('\n') : 'none'}`;
   return [
     `Today: ${today}`, reason && `Why I need a new timetable: ${reason}`,
@@ -112,7 +112,7 @@ export function fillPrompt(name, values) {
 // Fills in what the phone knows. Anything it does not know stays blank for the student.
 export function promptFor({ name, topic, reason, plan, done = {}, scores = [], today, hoursPerDay, examId, subjectId }) {
   if (name === 'timetable') {
-    const exams = plan ? plan.items.filter(it => isExam(it.text)) : [];
+    const exams = plan ? plan.items.filter(it => isExamItem(it)) : [];
     return fillPrompt(name, {
       topics: plan ? 'see STATUS below' : '', hours_per_day: String(hoursPerDay),
       exam_dates: exams.map(it => `${cleanText(it.topic || it.text)} ${it.date}`).join('; '),

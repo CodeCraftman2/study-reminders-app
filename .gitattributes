@@ -1,0 +1,6 @@
+* text=auto
+# These are read as text by scripts and tests.
+*.js text eol=lf
+*.mjs text eol=lf
+*.md text eol=lf
+*.png binary

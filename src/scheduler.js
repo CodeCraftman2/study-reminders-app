@@ -2,6 +2,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { readSaved } from './store';
 
 const KEY = 'study-reminders/schedule';
 const CHANNEL = 'study-reminders';
@@ -15,6 +16,7 @@ Notifications.setNotificationHandler({
 
 // Android needs a notification "channel". Never let a channel problem stop reminders:
 // try the full setup, then a minimal one; if both fail, Android's default channel is used.
+/** @type {boolean | 'default'} */
 let channelReady = Platform.OS !== 'android';
 async function ensureChannel() {
   if (channelReady) return;
@@ -66,6 +68,7 @@ export async function applySchedule(events, source, done = {}) {
 
 // `done` = { [taskKey]: date or true }. Finished tasks don't get reminders.
 // Runs one at a time, so two quick ticks cannot mix up each other's reminders.
+/** @type {Promise<any>} */
 let queue = Promise.resolve();
 export function topUp(done = {}) {
   const run = queue.then(() => sync(done));
@@ -76,6 +79,7 @@ export function topUp(done = {}) {
 // Changes only what differs from the reminders already on the phone. New ones are added before old ones
 // are removed, so one failure cannot wipe the rest.
 async function sync(done) {
+  // Throws when the saved schedule cannot be read. Then nothing on the phone is touched.
   const saved = await loadSaved();
   if (Platform.OS === 'web') return { scheduled: 0, total: saved.events.filter(e => !(e.key && done[e.key])).length, web: true };
   await ensureChannel();
@@ -119,7 +123,7 @@ async function sync(done) {
 }
 
 export async function loadSaved() {
-  try { return JSON.parse(await AsyncStorage.getItem(KEY)) || { events: [] }; } catch { return { events: [] }; }
+  return (await readSaved(KEY, v => Array.isArray(v?.events))) || { events: [] };
 }
 export async function clearAll() {
   await AsyncStorage.removeItem(KEY);

@@ -12,14 +12,12 @@ import { ensurePermission, applySchedule, topUp, loadSaved, clearAll, sendTest }
 import Dashboard, { CheckBox } from './src/Dashboard';
 import { GlassScreen, Glass } from './src/Glass';
 import { DARK, LIGHT, withFonts } from './src/theme';
-import { alerts as findAlerts, examLoads, LIMITS } from './src/planCheck';
-import { planFacts, planTopics, unanswered, replacePlan, promptFor } from './src/planState';
-import { PlanCheck, PromptSheet, ScoreSheet, ImportSheet, alertText } from './src/Check';
+import { KEYS, onWidgetTick, refreshWidget, addWidget } from './src/widget';
+import { examLoads, LIMITS } from './src/planCheck';
+import { planFacts, planTopics, unanswered, replacePlan, promptFor, currentAlerts, alertText } from './src/planState';
+import { PlanCheck, PromptSheet, ScoreSheet, ImportSheet } from './src/Check';
 
-const PLAN_KEY = 'study-reminders/plan';
-const DONE_KEY = 'study-reminders/done';
-const CHECK_KEY = 'study-reminders/check';   // scores, "Not done" answers and closed alerts
-const THEME_KEY = 'study-reminders/theme';
+const { plan: PLAN_KEY, done: DONE_KEY, check: CHECK_KEY, theme: THEME_KEY } = KEYS;   // the widget reads the same ones. check: scores, "Not done" answers and closed alerts
 const THEMES = [['system', 'auto', 'Auto'], ['light', 'light', 'Light'], ['dark', 'dark', 'Dark']];
 const PRE_STEPS = [0, 5, 10, 15, 30, 60];
 const MINUTE_STEPS = [15, 30, 45, 60, 90, 120];
@@ -128,6 +126,20 @@ export default function App() {
     saveDone(n);
   }, [saveDone]);
 
+  // Ticks made on the home screen widget. The widget has already saved them and updated the reminders.
+  useEffect(() => {
+    const take = d => { if (JSON.stringify(d) !== JSON.stringify(doneRef.current)) { doneRef.current = d; setDone(d); } };
+    const off = onWidgetTick(take);
+    const sub = AppState.addEventListener('change', async st => { if (st === 'active' && loaded) try { take(JSON.parse(await AsyncStorage.getItem(DONE_KEY)) || {}); } catch {} });
+    return () => { off(); sub.remove(); };
+  }, [loaded]);
+  // The widget shows what is saved, so redraw it a moment after anything it shows has changed.
+  useEffect(() => {
+    if (!loaded) return;
+    const t = setTimeout(refreshWidget, 400);
+    return () => clearTimeout(t);
+  }, [plan, done, check, opts, themePref, today, loaded]);
+
   // "Did you do these?" A task done earlier counts for its own day, not for today.
   const answer = (items, yes) => {
     if (yes) return saveDone({ ...doneRef.current, ...Object.fromEntries(items.map(it => [itemKey(it), it.date])) });
@@ -182,8 +194,7 @@ export default function App() {
   const facts = useMemo(() => (plan ? planFacts(plan, done) : null), [plan, done]);
   const limits = { ...LIMITS, hoursPerDay: opts.hoursPerDay };
   const asking = plan ? unanswered(plan, done, check.missed, today) : [];
-  const found = facts ? findAlerts({ ...facts, scores: check.scores, today, since: plan.importedAt, limits })
-    .filter(a => !(a.kind === 'missed-days' && asking.length)) : [];   // ask first, then warn
+  const { all: found, open: openAlerts } = facts ? currentAlerts({ plan, done, check, hoursPerDay: opts.hoursPerDay, today, facts }) : { all: [], open: [] };
   // A closed alert may come back later as something new, so forget it once its situation has passed.
   const foundIds = found.map(a => a.id).join('\n');
   useEffect(() => {
@@ -264,7 +275,7 @@ export default function App() {
 
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
           {plan && tab === 'progress' ? <Dashboard plan={plan} done={done} onToggle={toggleDone} today={today} c={c}
-            check={<PlanCheck c={c} alerts={found.filter(a => !check.closed.includes(a.id))} ask={asking} scores={check.scores} noTimes={noTimes}
+            check={<PlanCheck c={c} alerts={openAlerts} ask={asking} scores={check.scores} noTimes={noTimes}
               onMore={(a, reason) => setMore({ ...a, reason })} onScore={setScoring} onAnswer={answer}
               onClose={id => setCheck(k => ({ ...k, closed: [...k.closed, id] }))} onSetTimes={() => setTab('plan')} />} /> : <>
             {!plan && (
@@ -297,6 +308,7 @@ export default function App() {
               ) : <Text style={s.muted}>None yet. Upload your plan below, then turn reminders on.</Text>}
               <View style={s.btnRow}>
                 <Btn s={s} label="Send a test" onPress={testNotification} />
+                {Platform.OS === 'android' && <Btn s={s} label="Add widget" onPress={async () => { if (!(await addWidget())) alert('Add the widget by hand', 'Press and hold an empty spot on your home screen, tap Widgets, then find Study Reminders.'); }} />}
                 <Btn s={s} label="Remove all" onPress={async () => { if (await confirm('Remove all reminders?', 'Your plan stays in the app; only the notifications are removed.')) { await clearAll(); refreshStatus(); } }} />
               </View>
             </Glass>

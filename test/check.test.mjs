@@ -27,6 +27,7 @@ registerHooks({ resolve(spec, ctx, next) {
 const { parseCSV, buildFromTable, buildEvents, withKeys, itemKey, iso, progressStats } = await import('../src/parse.js');
 const { LIMITS, addDays, examLoads, loadLevel, missedStreak, readiness, groupScores, alerts } = await import('../src/planCheck.js');
 const { planFacts, planTopics, unanswered, replacePlan, promptFor } = await import('../src/planState.js');
+const { widgetModel } = await import('../src/widget/model.js');
 const { applySchedule, topUp } = await import('../src/scheduler.js');
 
 const T = '2027-01-01';
@@ -139,6 +140,21 @@ assert.ok(q.includes('Exam: English, 2027-01-15 (14 days left)')); assert.ok(q.i
 for (const n of ['timetable', 'General', 'Objective', 'Grammar', 'Vocabulary', 'Comprehension', 'Reading', 'Writing', 'Typing']) {
   assert.ok(!/\{[^}]*\}|undefined|NaN/.test(promptFor({ name: n, plan: null, today: T, hoursPerDay: 2 })), n);
 }
+
+/* widget: numbers come from the same plan, ticks and scores as the app */
+const wm = (o = {}) => widgetModel({ plan: p, done: {}, check: { scores: [] }, opts: { hoursPerDay: 2 }, today: '2027-01-02', now: '08:00', ...o });
+assert.deepEqual(widgetModel({ plan: null, today: T }), { empty: true });
+let w = wm();
+assert.deepEqual([w.title, w.sub, w.share, w.behind], ['Day 2 / 3', '0 / 1 tasks complete', 0, 2]);
+assert.deepEqual(w.exam, { name: 'Physics', days: 9 });
+assert.deepEqual([w.next.title, w.next.time, w.next.day], ['Test: Optics', '07:30', '']);
+w = wm({ done: { 'id:t3': '2027-01-02' } });
+assert.deepEqual([w.share, w.next.title, w.next.day], [1, 'Policy essay', 'Sun 3 Jan']);
+assert.deepEqual(wm({ tab: 'past' }).tasks.map(t => t.title).sort(), ['Optics', 'Waves']);
+assert.deepEqual(wm({ tab: 'overall' }).groups.map(g => g.name), ['PHY', 'ENG']);
+assert.equal(wm({ today: '2027-01-05' }).title, 'No tasks today');
+assert.equal(wm({ today: '2027-01-11' }).exam.days, 0);
+assert.equal(wm({ today: '2028-01-01' }).exam, undefined);
 
 /* reminders: change only what differs, survive a failure */
 const far = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };

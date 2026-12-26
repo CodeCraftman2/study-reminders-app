@@ -17,6 +17,22 @@ Files with `-test` in the name are signed with a test key. They cannot update ve
 4. **Test yourself.** Open "View more" on a test alert, copy the prompt, take the test in the AI chat, then add your score. The app lists the topics from your timetable to choose from.
 5. **Redo the timetable when the app says so.** "View more" gives you a prompt that already lists what is finished, missed and still planned. Upload the new file; your finished tasks and scores stay.
 
+## Home screen widget (Android)
+On the Plan tab, tap "Add widget". Or press and hold an empty spot on your home screen, tap Widgets, and find Study Reminders.
+
+There is one widget. Press and hold it, then drag its edges; it shows what fits:
+
+| Size | Shows |
+|---|---|
+| 1×1 | today's progress |
+| 2×1, 4×1 | the next task |
+| 2×2 | today's tasks |
+| 4×2 | progress, exam countdown, streak |
+| 4×4 | Past, Today and Overall tabs, progress, streak, behind, ready topics, countdown |
+| 4×6 | the same, with the task list and the timetable alert |
+
+Tap a circle to tick a task without opening the app; its reminders stop too. The widget uses the theme you chose in the app: light, dark, or the same as the phone. It refreshes when something changes in the app, and about every 30 minutes otherwise, so a new day can appear a little after midnight.
+
 ## What the app tells you
 For each exam, it compares the work left with the study time left:
 
@@ -74,6 +90,7 @@ In Windows PowerShell, use `npx.cmd` if `npx` is blocked.
 | `src/planCheck.js`, `src/planState.js` | Offline rules, and what goes into the prompts |
 | `src/parse.js` | Reading files, building reminders |
 | `src/scheduler.js` | Phone notifications |
+| `src/widget/` | Home screen widget: `model.js` (numbers), `layout.js` (drawing), `index.js` (taps and updates). Icons: `node scripts/build-widget-icons.mjs` |
 | `self-test/` | The prompts. After editing one, run `node scripts/build-prompts.mjs` |
 
 **Builds.** A push to `app-v2` builds a test APK and AAB on GitHub and puts them in a draft release. Raise the version in `app.json` first if the last one is already published.

@@ -1,6 +1,6 @@
 // Connects the saved plan, ticks and scores to the offline checks and the prompts.
-import { itemKey, scoreKey, isExam, detectSubjects, subjectOf, stripEmoji, cleanText, SKILLS } from './parse';
-import { addDays, groupScores } from './planCheck';
+import { itemKey, scoreKey, isExam, nice, detectSubjects, subjectOf, stripEmoji, cleanText, SKILLS } from './parse';
+import { addDays, groupScores, alerts, LIMITS } from './planCheck';
 import { PROMPTS } from './prompts';
 
 const tag = text => SKILLS.find(s => new RegExp(`\\[${s}\\]`, 'i').test(text));
@@ -127,4 +127,28 @@ export function promptFor({ name, topic, reason, plan, done = {}, scores = [], t
     days_left: exam ? String(Math.round((Date.parse(exam.date) - Date.parse(today)) / 864e5)) : '',
     last_score: last ? `${last.marks}/${last.total} (${pct(last)}) on ${last.date}` : 'none yet',
   });
+}
+
+const hours = min => { const h = Math.round(min / 6) / 10; return `${h} hour${h === 1 ? '' : 's'}`; };
+const days = n => `${n} day${n === 1 ? '' : 's'}`;
+
+export function alertText(a) {
+  if (a.kind === 'load') {
+    const sum = `${hours(a.work)} of work, ${hours(a.time)} left before ${a.exam.end ? a.exam.subject : `${a.exam.subject} (${nice(a.exam.date)})`}.`;
+    if (a.level === 'light') return ['Your plan is getting tight', sum];
+    if (a.level === 'replan') return ['Time to redo your timetable', `${sum} There is almost no room left for missed work.`];
+    return ['The work no longer fits', `${sum} Get a new timetable, or choose what comes first.`];
+  }
+  if (a.kind === 'missed-days') return [`${days(a.days)} missed in a row`, 'If this keeps happening, get a lighter timetable.'];
+  if (a.kind === 'weak-score') return [`${a.topic} needs more practice`, `Your last ${a.skill} score was ${a.last.marks} out of ${a.last.total}. A new timetable can bring the next review sooner.`];
+  if (a.kind === 'test-today') return [`Test yourself today: ${a.topic}`, 'Take the test in any AI chat, then add your score.'];
+  return [`No score yet: ${a.topic}`, `This test was planned for ${nice(a.date)}. Take it now, or add your score.`];
+}
+
+// What the app and the widget tell the student now, without the alerts they closed.
+export function currentAlerts({ plan, done, check, hoursPerDay, today, facts = planFacts(plan, done) }) {
+  const asking = unanswered(plan, done, check.missed || {}, today).length > 0;
+  const all = alerts({ ...facts, scores: check.scores || [], today, since: plan.importedAt, limits: { ...LIMITS, hoursPerDay } })
+    .filter(a => !(a.kind === 'missed-days' && asking));   // ask first, then warn
+  return { all, open: all.filter(a => !(check.closed || []).includes(a.id)) };
 }

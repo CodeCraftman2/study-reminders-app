@@ -255,7 +255,7 @@ export default function Dashboard({ plan, done, onToggle, today: initialDate, c,
       <View style={s.tiles}>
         <Tile s={s} c={c} icon="streak" value={`${st.streak}`} unit={st.streak === 1 ? 'day' : 'days'} label="Streak" />
         <Tile s={s} c={c} icon="today" value={`${todayDone}/${todayTotal}`} label="Today" />
-        <Tile s={s} c={c} icon="trophy" value={`${st.fullDays}`} unit={`/ ${st.studyDays}`} label="Days complete" />
+        <Tile s={s} c={c} icon="trophy" value={`${st.fullSoFar}`} unit={`/ ${st.daysSoFar}`} label="Days complete" />
         <Tile s={s} c={c} icon="behind" value={`${behind}`} label="Behind" warn={behind > 0} />
       </View>
 

@@ -148,15 +148,12 @@ function Today({ k, m, w, h }) {
   );
 }
 
-function ExamLine({ k, m, height, style = {}, short = false }) {
-  return (
-    <Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>
-      <k.Ic name="exam" size={20} />
-      <k.T text={m.exam ? m.exam.name : m.noExam} size={13.5} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />
-      {m.exam && <k.T text={daysLeft(m.exam.days, short)} size={13} weight={600} color={k.c.accent} style={{ marginLeft: 8 }} />}
-    </Box>
-  );
-}
+const ExamInside = ({ k, m, short }) => [
+  <k.Ic key="i" name="exam" size={20} />,
+  <k.T key="t" text={m.exam ? m.exam.name : m.noExam} size={13.5} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />,
+  m.exam && <k.T key="d" text={daysLeft(m.exam.days, short)} size={13} weight={600} color={k.c.accent} style={{ marginLeft: 8 }} />,
+];
+const ExamLine = ({ k, m, height, style = {}, short = false }) => <Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>{ExamInside({ k, m, short })}</Box>;
 
 /* ---------- full width, one row ---------- */
 function Strip({ k, m, h }) {
@@ -197,13 +194,17 @@ function ViewHead({ k, m, w }) {
 }
 
 // A list that scrolls. Each row has a fixed height, and the last one says when there is more in the app.
-function Scroll({ k, m, items, line, height, empty, children }) {
-  if (!items.length) return <Box style={{ ...wide, height, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={13} color={k.c.mute} lines={height >= 40 ? 2 : 1} /></Box>;
+// `before` and `after` are ready-made rows, such as the exam, that scroll with the list.
+function Scroll({ k, m, items, line, height, empty, children, before = [], after = [] }) {
+  if (!items.length && !before.length && !after.length) return <Box style={{ ...wide, height, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={13} color={k.c.mute} lines={height >= 40 ? 2 : 1} /></Box>;
   const rest = items.length - MAX_ROWS;
   return (
     <ListWidget style={{ width: 'match_parent', height }}>
+      {before}
       {items.slice(0, MAX_ROWS).map(children)}
+      {!items.length && <Box key="none" {...open(m.view)} style={{ ...wide, height: 40, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={12.5} color={k.c.mute} lines={2} /></Box>}
       {rest > 0 && <Box key="rest" {...open(m.view)} style={{ ...row, ...wide, height: line, paddingHorizontal: 10 }}><k.T text={`+ ${rest} more in the app`} size={12} color={k.c.mute} style={{ width: 0, flex: 1 }} /></Box>}
+      {after}
     </ListWidget>
   );
 }
@@ -239,6 +240,30 @@ const Load = ({ k, m, size }) => {
 };
 const freeText = m => (!m.next ? 'All done.' : `No tasks today. Next: ${m.next.title}, ${m.next.day}`);
 
+// Cards that scroll together with the tasks, for sizes where they cannot all stay in place.
+const Card = ({ k, m, height, gap = 0, children, style = {} }) => (
+  <Box {...open(m.view)} style={{ ...wide, height: height + gap }}><Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>{children}</Box></Box>
+);
+const AlertInside = ({ k, m }) => [
+  <k.Ic key="i" name="warn" size={18} color={k.c.warn} />,
+  <k.T key="t" text={m.alert.title} size={13} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />,
+  <k.Ic key="n" name="next" size={16} color={k.c.mute} />,
+];
+
+// The exam countdown at the top of the medium Progress list; the tasks follow when it is scrolled.
+const ExamTop = ({ k, m, w, height }) => (
+  <Box {...open('countdown')} style={{ ...wide, height, paddingHorizontal: 8, justifyContent: 'center' }}>
+    <Box style={{ ...row, ...wide }}>
+      <k.Ic name="exam" size={19} /><k.T text={m.exam.name} size={13.5} weight={600} style={{ marginLeft: 8, width: 0, flex: 1 }} />
+      {height < 60 && <k.T text={daysLeft(m.exam.days, true)} size={13} weight={600} color={k.c.accent} style={{ marginLeft: 6 }} />}
+    </Box>
+    {height >= 60 && <Box style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
+      <k.T text={m.exam.days || 'Today'} size={m.exam.days ? 28 : 21} weight={600} color={k.c.accent} />
+      {m.exam.days > 0 && <k.T text={w < 300 || m.exam.days > 99 ? 'days' : m.exam.days === 1 ? 'day left' : 'days left'} size={12.5} style={{ marginLeft: 5, marginBottom: 5 }} />}
+    </Box>}
+  </Box>
+);
+
 /* ---------- full width, two rows ---------- */
 function Medium({ k, m, w, h }) {
   const room = h - 4 - HEAD - 12, size = Math.floor(Math.min(room, w * 0.29, 118)), line = 34;
@@ -253,9 +278,11 @@ function Medium({ k, m, w, h }) {
     adaptive: () => <Load k={k} m={m} size={size} />,
   }[m.view];
   const list = {
-    progress: () => <Scroll k={k} m={m} items={tasks} line={line} height={room} empty={freeText(m)}>
-      {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} times={w >= 300} link={open('progress')} />}
-    </Scroll>,
+    progress: () => <Box style={{ ...k.card, ...wide, height: room, padding: 4 }}>
+      <Scroll k={k} m={m} items={tasks} line={line} height={room - 8} empty={freeText(m)} before={m.exam ? [<ExamTop key="exam" k={k} m={m} w={w} height={room >= 100 ? 66 : 30} />] : []}>
+        {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} times={w >= 390} link={open('progress')} />}
+      </Scroll>
+    </Box>,
     countdown: () => <Exams k={k} m={m} items={m.exams} height={room} />,
     adaptive: () => <Steps k={k} m={m} items={m.adapt.rows} height={room} />,
   }[m.view];
@@ -265,6 +292,11 @@ function Medium({ k, m, w, h }) {
       <Box style={{ ...row, ...wide, height: room }}>
         {left()}
         <Box style={{ width: 0, flex: 1, height: room, marginLeft: 8 }}>{list()}</Box>
+        {m.view === 'progress' && w >= 320 && <Box style={{ width: 58, height: room, marginLeft: 8 }}>
+          <Stat k={k} icon="flame" color={k.c.fire} value={m.streak} label={room >= 124 || room < 106 ? 'streak' : ''} style={{ height: 0, flex: 1, width: 'match_parent' }} />
+          {room >= 106 && <Box style={{ height: 8, width: 1 }} />}
+          {room >= 106 && <Stat k={k} icon="list" value={`${m.todayCount.done}/${m.todayCount.total}`} label={room >= 124 ? 'today' : ''} style={{ height: 0, flex: 1, width: 'match_parent' }} />}
+        </Box>}
       </Box>
     </Box>
   );
@@ -281,17 +313,14 @@ const Stat = ({ k, icon, color = undefined, value, label, style }) => (
 /* ---------- full width, three rows or more ---------- */
 const GAP = 10, TABS = 38, TILES = 68, EXAM = 46, ALERT = 42, LINE = 36, LIST_HEAD = 32, PAD = 8;
 export function plannedParts(m, h) {
-  // Add parts in order of use while they fit. What is left goes to a taller list, then to a larger ring.
-  let left = h - 4 - 14 - HEAD - GAP - 92; const on = {};
-  const add = (name, size) => { if (left >= size + GAP) { on[name] = true; left -= size + GAP; } };
-  add('tabs', TABS); add('list', 2 * LINE + PAD); add('tiles', TILES); add('exam', EXAM);
-  if (m.alert) add('alert', ALERT);
-  if (on.list) {
-    if (left >= LIST_HEAD) { on.head = true; left -= LIST_HEAD; }
-    const count = m.tab === 'overall' ? m.groups.length : m.tasks.length;
-    on.rows = Math.max(2, Math.min(count, 2 + left / LINE));   // a part of a row shows that the list goes on
-    left -= Math.floor((on.rows - 2) * LINE);
-  }
+  let left = h - 4 - 14 - HEAD - GAP - 92 - TABS - GAP; const on = {};
+  const cards = EXAM + GAP + (m.alert ? ALERT + GAP : 0), list = 2 * LINE + PAD + LIST_HEAD + GAP;
+  if (left >= TILES + GAP + 80 + GAP) { on.tiles = true; left -= TILES + GAP; }
+  if (left < cards + list) { on.mix = left - GAP; on.ring = 92; return on; }   // exam, alert and tasks share one scrolling list
+  left -= cards + list;
+  const count = m.tab === 'overall' ? m.groups.length : m.tasks.length;
+  on.rows = Math.max(2, Math.min(count, 2 + left / LINE));   // a part of a row shows that the list goes on
+  left -= Math.floor((on.rows - 2) * LINE);
   on.ring = Math.floor(Math.min(132, 92 + Math.max(0, left)));
   return on;
 }
@@ -301,10 +330,23 @@ function Progress({ k, m, w, h }) {
   on.ring = Math.floor(Math.min(on.ring, w * 0.38));
   const tabs = [['past', 'clock', 'Past'], ['today', 'calendar', 'Today'], ['overall', 'chart', 'Overall']];
   const bar = Math.max(40, Math.floor(w - 28 - on.ring - 14 - 4));
-  const items = m.tab === 'overall' ? m.groups : openFirst(m.tasks), height = Math.floor((on.rows || 0) * LINE);
+  const list = m.tab === 'overall' ? m.groups : m.tasks, items = m.tab === 'overall' || list.length <= on.rows ? list : openFirst(list), height = Math.floor((on.rows || 0) * LINE);
+  const empty = { past: 'Nothing to catch up on.', overall: 'No subjects in this plan.' }[m.tab] || (m.next?.late ? `Nothing new today. Catch up on ${m.next.title}` : freeText(m));
+  const line = m.tab === 'overall' ? g => (
+    <Box key={g.name} {...open('progress')} style={{ ...row, ...wide, height: LINE, paddingHorizontal: 10 }}>
+      <k.T text={g.name} size={13} weight={500} style={{ width: 0, flex: 1 }} />
+      <k.Bar value={g.total ? g.done / g.total : 0} width={Math.floor(w * 0.34)} height={7} />
+      <k.T text={`${g.done}/${g.total}`} size={12} color={c.mute} style={{ width: 46, textAlign: 'right' }} />
+    </Box>
+  ) : t => <k.TaskRow key={t.key} t={t} height={LINE} dated={m.tab === 'past'} link={open('progress')} />;
+  const edge = m.alert?.urgent ? c.warn : c.line;
+  const cards = [
+    <Card key="exam" k={k} m={m} height={EXAM} gap={GAP}>{ExamInside({ k, m, short: w < 290 })}</Card>,
+    m.alert && <Card key="alert" k={k} m={m} height={ALERT} gap={GAP} style={{ borderColor: edge }}>{AlertInside({ k, m })}</Card>,
+  ].filter(Boolean);
   return (
     <Box style={{ ...wide, height: 0, flex: 1, justifyContent: 'space-between' }}>
-      {on.tabs && <Box style={{ ...k.card, ...row, ...wide, height: TABS, borderRadius: 19, padding: 3 }}>
+      <Box style={{ ...k.card, ...row, ...wide, height: TABS, borderRadius: 19, padding: 3 }}>
         {tabs.map(([id, icon, label]) => {
           const sel = m.tab === id;
           return (
@@ -314,7 +356,7 @@ function Progress({ k, m, w, h }) {
             </Box>
           );
         })}
-      </Box>}
+      </Box>
       <Box style={{ ...row, ...wide }}>
         <k.Ring value={m.share} size={on.ring} icon />
         <Box style={{ width: 0, flex: 1, marginLeft: 14 }}>
@@ -324,27 +366,16 @@ function Progress({ k, m, w, h }) {
         </Box>
       </Box>
       {on.tiles && <Box style={{ ...row, ...wide }}>
-        {[['flame', c.fire, m.streak, 'Streak'], ['trophy', c.accent, `${m.fullDays}/${m.studyDays}`, slim ? 'Full' : 'Full days'], ['behind', m.behind ? c.warn : c.accent, m.behind, 'Behind'], ['star', c.star, m.ready, 'Ready']].map(([icon, color, value, label], i) =>
+        {[['flame', c.fire, m.streak, 'Streak'], ['trophy', c.accent, `${m.fullSoFar}/${m.daysSoFar}`, slim ? 'Full' : 'Full days'], ['behind', m.behind ? c.warn : c.accent, m.behind, 'Behind'], ['star', c.star, m.ready, 'Ready']].map(([icon, color, value, label], i) =>
           <Stat key={label} k={k} icon={icon} color={color} value={value} label={label} style={{ width: 0, flex: 1, height: TILES, ...(i ? { marginLeft: 8 } : {}) }} />)}
       </Box>}
-      {on.list && <Box style={{ ...k.card, ...wide, padding: 4, height: height + PAD + (on.head ? LIST_HEAD : 0) }}>
-        {on.head && <ListHead k={k} icon={m.tab === 'overall' ? 'chart' : 'list'} text={{ past: 'Catch up', overall: 'By subject' }[m.tab] || 'Today’s tasks'} count={items.length > on.rows ? items.length : 0} />}
-        <Scroll k={k} m={m} items={items} line={LINE} height={height} empty={{ past: 'Nothing to catch up on.', overall: 'No subjects in this plan.' }[m.tab] || (m.next?.late ? `Nothing new today. Catch up on ${m.next.title}` : freeText(m))}>
-          {m.tab === 'overall' ? g => (
-            <Box key={g.name} {...open('progress')} style={{ ...row, ...wide, height: LINE, paddingHorizontal: 10 }}>
-              <k.T text={g.name} size={13} weight={500} style={{ width: 0, flex: 1 }} />
-              <k.Bar value={g.total ? g.done / g.total : 0} width={Math.floor(w * 0.34)} height={7} />
-              <k.T text={`${g.done}/${g.total}`} size={12} color={c.mute} style={{ width: 46, textAlign: 'right' }} />
-            </Box>
-          ) : t => <k.TaskRow key={t.key} t={t} height={LINE} dated={m.tab === 'past'} link={open('progress')} />}
-        </Scroll>
-      </Box>}
-      {on.exam && <ExamLine k={k} m={m} height={EXAM} short={w < 290} />}
-      {on.alert && <Box style={{ ...k.card, ...row, ...wide, height: ALERT, paddingHorizontal: 12, borderColor: m.alert.urgent ? c.warn : c.line }}>
-        <k.Ic name="warn" size={18} color={c.warn} />
-        <k.T text={m.alert.title} size={13} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />
-        <k.Ic name="next" size={16} color={c.mute} />
-      </Box>}
+      {on.mix ? <Box style={{ ...wide, height: on.mix }}><Scroll k={k} m={m} items={items} line={LINE} height={on.mix} empty={empty} {...(m.tab === 'today' ? { before: cards } : { after: cards })}>{line}</Scroll></Box>
+        : <Box style={{ ...k.card, ...wide, padding: 4, height: height + PAD + LIST_HEAD }}>
+          <ListHead k={k} icon={m.tab === 'overall' ? 'chart' : 'list'} text={{ past: 'Catch up', overall: 'By subject' }[m.tab] || 'Today’s tasks'} count={items.length > on.rows ? items.length : 0} />
+          <Scroll k={k} m={m} items={items} line={LINE} height={height} empty={empty}>{line}</Scroll>
+        </Box>}
+      {!on.mix && <ExamLine k={k} m={m} height={EXAM} short={w < 290} />}
+      {!on.mix && m.alert && <Box style={{ ...k.card, ...row, ...wide, height: ALERT, paddingHorizontal: 12, borderColor: edge }}>{AlertInside({ k, m })}</Box>}
     </Box>
   );
 }

@@ -331,7 +331,7 @@ export function progressStats(plan, done, today) {
     total, done: doneCount, pct: total ? doneCount / total : 0,
     today: byDate.get(today) || null,
     days, studyDays: studyDays.length, fullDays: studyDays.filter(complete).length,
-    daysSoFar: past.length,
+    daysSoFar: past.length, fullSoFar: past.filter(complete).length,
     dueSoFar: work.filter(it => it.date <= today).length,
     overdue: work.filter(it => it.date < today && !isDone(it)),
     streak,

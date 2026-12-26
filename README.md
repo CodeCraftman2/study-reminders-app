@@ -34,7 +34,7 @@ Medium and large widgets have three views, in this order and round again: **Prog
 
 | View | Shows |
 |---|---|
-| Progress | today's tasks, then missed ones |
+| Progress | progress, streak, exam countdown, today's tasks; the medium size also lists missed ones. Where not everything fits, the exam, the alert and the tasks scroll together |
 | Countdown | days to the nearest exam, tasks left for it, other exams |
 | Adaptive | how much of your study time the plan needs, and what to do next and why |
 

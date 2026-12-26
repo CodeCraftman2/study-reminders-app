@@ -48,7 +48,7 @@ export function widgetModel({ plan, done = {}, check = {}, opts = {}, today, now
     compact: c.today.total ? { share: c.today.share, scope: 'today' } : { share: c.overall.share, scope: 'plan' },
     next: show && { ...row(show), day: show.date === today ? '' : nice(show.date), late, others: late ? missed.length - 1 : 0 },
     exam, noExam: facts.exams.some(e => !e.end) ? 'No upcoming exams' : 'No exam in this plan',
-    streak: st.streak, fullDays: st.fullDays, studyDays: st.studyDays,
+    streak: st.streak, fullDays: st.fullDays, studyDays: st.studyDays, fullSoFar: st.fullSoFar, daysSoFar: st.daysSoFar,
     behind: missed.length, ready: groupScores(check.scores || []).filter(g => g.state === 'ready').length,
     groups: groups.map(g => ({ name: g.name, done: g.done, total: g.total })),
     alert: alert ? { title: alertText(alert)[0], urgent: alert.level === 'critical' || alert.level === 'replan' } : null,

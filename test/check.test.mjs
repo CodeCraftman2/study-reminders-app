@@ -221,7 +221,7 @@ for (const [pl, total] of [[p, 4], [only(isEx), 0], [only(i => !isEx(i)), 4]]) f
   const app = progressStats(pl, d, '2027-01-02'), wid = wm({ plan: pl, done: d });
   assert.equal(app.total, total);
   assert.deepEqual([app.done, app.total, app.pct], [wid.overall.done, wid.overall.total, wid.overall.share]);
-  assert.deepEqual([app.streak, app.fullDays, app.studyDays], [wid.streak, wid.fullDays, wid.studyDays]);
+  assert.deepEqual([app.streak, app.fullDays, app.studyDays, app.fullSoFar, app.daysSoFar], [wid.streak, wid.fullDays, wid.studyDays, wid.fullSoFar, wid.daysSoFar]);
 }
 assert.equal(progressStats(p, { 'id:t1': T, 'id:t2': T, 'id:t3': T, 'id:t4': T }, '2027-01-20').pct, 1);
 

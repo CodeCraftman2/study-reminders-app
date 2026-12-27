@@ -20,9 +20,14 @@ const pct = x => `${Math.round(x * 100)}%`;
 
 function make(look, scale) {
   const c = LOOK[look];
-  const T = ({ text, size = 13, weight = 400, color = c.ink, lines = 1, style = {} }) => (
-    <TextWidget text={String(text)} maxLines={lines} truncate="END" allowFontScaling={false} style={{ fontSize: Math.round(size * scale * 10) / 10, fontFamily: FONT[weight], fontWeight: /** @type {any} */ (String(weight)), color, ...style }} />
-  );
+  const T = ({ text, size = 13, weight = 400, color = c.ink, lines = 1, style = {} }) => {
+    const { flex, width, ...rest } = /** @type {any} */ (style);
+    const draw = more => <TextWidget text={String(text)} maxLines={lines} truncate="END" allowFontScaling={false} style={{ fontSize: Math.round(size * scale * 10) / 10, fontFamily: FONT[weight], fontWeight: /** @type {any} */ (String(weight)), color, ...more }} />;
+    if (!flex) return draw(style);
+    // Only a box can take the remaining width on Android. Text ignores `flex`: with width 0 it would be invisible.
+    const { textAlign, ...outer } = rest;
+    return <Box style={{ ...outer, width, flex }}>{draw({ width: 'match_parent', ...(textAlign ? { textAlign } : {}) })}</Box>;
+  };
   const Ic = ({ name, size = 16, color = c.accent, style = {} }) => (
     <SvgWidget style={{ width: size, height: size, ...style }} svg={`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`} />
   );
@@ -153,9 +158,9 @@ function Today({ k, m, w, h }) {
   );
 }
 
-const ExamInside = ({ k, m, short }) => [
+const ExamInside = ({ k, m, short, lines = 1 }) => [
   <k.Ic key="i" name="exam" size={20} />,
-  <k.T key="t" text={m.exam ? m.exam.name : m.noExam} size={13.5} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />,
+  <k.T key="t" text={m.exam ? m.exam.name : m.noExam} size={lines > 1 ? 12 : 13.5} lines={lines} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />,
   m.exam && <k.T key="d" text={daysLeft(m.exam.days, short)} size={13} weight={600} color={k.c.accent} style={{ marginLeft: 8 }} />,
 ];
 const ExamLine = ({ k, m, height, style = {}, short = false }) => <Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>{ExamInside({ k, m, short })}</Box>;
@@ -200,11 +205,12 @@ function ViewHead({ k, m, w }) {
 
 // A list that scrolls. Each row has a fixed height, and the last one says when there is more in the app.
 // `before` and `after` are ready-made rows, such as the exam, that scroll with the list.
+// It fills its box: the home screen can give a little less height than it reported, so the box is never a fixed size.
 function Scroll({ k, m, items, line, height, empty, children, before = [], after = [] }) {
-  if (!items.length && !before.length && !after.length) return <Box style={{ ...wide, height, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={13} color={k.c.mute} lines={height >= 40 ? 2 : 1} /></Box>;
+  if (!items.length && !before.length && !after.length) return <Box style={{ ...wide, height: 'match_parent', justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={13} color={k.c.mute} lines={height >= 40 ? 2 : 1} /></Box>;
   const rest = items.length - MAX_ROWS;
   return (
-    <ListWidget style={{ width: 'match_parent', height }}>
+    <ListWidget style={{ width: 'match_parent', height: 'match_parent' }}>
       {before}
       {items.slice(0, MAX_ROWS).map(children)}
       {!items.length && <Box key="none" {...open(m.view, m.tab)} style={{ ...wide, height: 40, justifyContent: 'center', paddingHorizontal: 10 }}><k.T text={empty} size={12.5} color={k.c.mute} lines={2} /></Box>}
@@ -245,13 +251,9 @@ const Load = ({ k, m, size }) => {
 };
 const freeText = m => (!m.next ? 'All done.' : `No tasks today. Next: ${m.next.phase || m.next.title}, ${m.next.day}`);
 
-// Cards that scroll together with the tasks, for sizes where they cannot all stay in place.
-const Card = ({ k, m, height, gap = 0, children, style = {} }) => (
-  <Box {...open(m.view, m.tab)} style={{ ...wide, height: height + gap }}><Box style={{ ...k.card, ...row, ...wide, height, paddingHorizontal: 12, ...style }}>{children}</Box></Box>
-);
-const AlertInside = ({ k, m }) => [
+const AlertInside = ({ k, m, lines = 1 }) => [
   <k.Ic key="i" name="warn" size={18} color={k.c.warn} />,
-  <k.T key="t" text={m.alert.title} size={13} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />,
+  <k.T key="t" text={m.alert.title} size={lines > 1 ? 12 : 13} lines={lines} weight={600} style={{ marginLeft: 10, width: 0, flex: 1 }} />,
   <k.Ic key="n" name="next" size={16} color={k.c.mute} />,
 ];
 
@@ -283,7 +285,7 @@ function Medium({ k, m, w, h }) {
     adaptive: () => <Load k={k} m={m} size={size} />,
   }[m.view];
   const list = {
-    progress: () => <Box style={{ ...k.card, ...wide, height: room, padding: 4 }}>
+    progress: () => <Box style={{ ...k.card, ...wide, height: 'match_parent', padding: 4 }}>
       <Scroll k={k} m={m} items={tasks} line={line} height={room - 8} empty={freeText(m)} before={m.exam ? [<ExamTop key="exam" k={k} m={m} w={w} height={room >= 100 ? 66 : 30} />] : []}>
         {t => <k.TaskRow key={t.key} t={t} height={line} dated={!!t.late} link={open('progress', m.tab)} />}
       </Scroll>
@@ -294,10 +296,10 @@ function Medium({ k, m, w, h }) {
   return (
     <Box style={{ width: 'match_parent', height: 'match_parent', paddingTop: 4, paddingHorizontal: 12, paddingBottom: 12 }}>
       <ViewHead k={k} m={m} w={w} />
-      <Box style={{ ...row, ...wide, height: room }}>
+      <Box style={{ ...row, ...wide, height: 0, flex: 1 }}>
         {left()}
-        <Box style={{ width: 0, flex: 1, height: room, marginLeft: 8 }}>{list()}</Box>
-        {m.view === 'progress' && w >= 320 && <Box style={{ width: 58, height: room, marginLeft: 8 }}>
+        <Box style={{ width: 0, flex: 1, height: 'match_parent', marginLeft: 8 }}>{list()}</Box>
+        {m.view === 'progress' && w >= 320 && <Box style={{ width: 58, height: 'match_parent', marginLeft: 8 }}>
           <Stat k={k} icon="flame" color={k.c.fire} value={m.streak} label={room >= 124 || room < 106 ? 'streak' : ''} style={{ height: 0, flex: 1, width: 'match_parent' }} />
           {room >= 106 && <Box style={{ height: 8, width: 1 }} />}
           {room >= 106 && <Stat k={k} icon="list" value={`${m.todayCount.done}/${m.todayCount.total}`} label={room >= 124 ? 'today' : ''} style={{ height: 0, flex: 1, width: 'match_parent' }} />}
@@ -307,20 +309,30 @@ function Medium({ k, m, w, h }) {
   );
 }
 
-const Stat = ({ k, icon, color = undefined, value, label, style }) => (
+const Stat = ({ k, icon, color = undefined, value, label, style, flat = false }) => (flat ? (
+  <Box style={{ ...k.card, ...row, paddingHorizontal: 10, ...style }}>
+    <k.Ic name={icon} size={18} color={color || k.c.accent} />
+    <Box style={{ width: 0, flex: 1, marginLeft: 8 }}>
+      <k.T text={value} size={14} weight={600} />
+      <k.T text={label} size={10.5} color={k.c.mute} />
+    </Box>
+  </Box>
+) : (
   <Box style={{ ...k.card, alignItems: 'center', justifyContent: 'center', ...style }}>
     <k.Ic name={icon} size={18} color={color || k.c.accent} />
     <k.T text={value} size={14.5} weight={600} style={{ marginTop: 2 }} />
     {!!label && <k.T text={label} size={11} color={k.c.mute} />}
   </Box>
-);
+));
 
 /* ---------- full width, three rows or more ---------- */
-const GAP = 10, TABS = 38, TILES = 68, EXAM = 46, ALERT = 42, LINE = 36, LIST_HEAD = 32, PAD = 8;
-export function plannedParts(m, h) {
+const GAP = 10, TABS = 38, TILES = 68, FLAT = 44, EXAM = 46, ALERT = 42, LINE = 36, LIST_HEAD = 32, PAD = 8;
+const PAIR = 420;   // from this width the exam and the alert stand side by side
+export function plannedParts(m, h, w = 345) {
   let left = h - 4 - 14 - HEAD - GAP - 92 - TABS - GAP; const on = {};
-  const cards = EXAM + GAP + (m.alert ? ALERT + GAP : 0), list = 2 * LINE + PAD + LIST_HEAD + GAP;
-  if (left >= TILES + GAP + 80 + GAP) { on.tiles = true; left -= TILES + GAP; }
+  const cards = EXAM + GAP + (m.alert && w < PAIR ? ALERT + GAP : 0), list = 2 * LINE + PAD + LIST_HEAD + GAP;
+  const tiles = w < PAIR ? TILES : FLAT;   // wide widgets have room for the label beside the icon
+  if (left >= tiles + GAP + 60 + GAP) { on.tiles = tiles; left -= tiles + GAP; }
   if (left < cards + list) { on.mix = left - GAP; on.ring = 92; return on; }   // exam, alert and tasks share one scrolling list
   left -= cards + list;
   const count = m.tab === 'overall' ? m.groups.length : m.tasks.length;
@@ -331,7 +343,7 @@ export function plannedParts(m, h) {
 }
 
 function Progress({ k, m, w, h }) {
-  const on = plannedParts(m, h), { c } = k, slim = w < 290;
+  const on = plannedParts(m, h, w), pair = w >= PAIR && m.alert, { c } = k, slim = w < 290;
   on.ring = Math.floor(Math.min(on.ring, w * 0.38));
   const tabs = [['past', 'clock', 'Past'], ['today', 'calendar', 'Today'], ['overall', 'chart', 'Overall']];
   const bar = Math.max(40, Math.floor(w - 28 - on.ring - 14 - 4));
@@ -345,12 +357,14 @@ function Progress({ k, m, w, h }) {
     </Box>
   ) : t => <k.TaskRow key={t.key} t={t} height={LINE} dated={m.tab === 'past'} link={open('progress', m.tab)} />;
   const edge = m.alert?.urgent ? c.warn : c.line;
-  const cards = [
-    <Card key="exam" k={k} m={m} height={EXAM} gap={GAP}>{ExamInside({ k, m, short: w < 290 })}</Card>,
-    m.alert && <Card key="alert" k={k} m={m} height={ALERT} gap={GAP} style={{ borderColor: edge }}>{AlertInside({ k, m })}</Card>,
-  ].filter(Boolean);
+  const exam = style => <Box style={{ ...k.card, ...row, height: EXAM, paddingHorizontal: 12, ...style }}>{ExamInside({ k, m, short: w < 290 || !!pair, lines: pair ? 2 : 1 })}</Box>;
+  const alert = style => <Box style={{ ...k.card, ...row, height: pair ? EXAM : ALERT, paddingHorizontal: 12, borderColor: edge, ...style }}>{AlertInside({ k, m, lines: pair ? 2 : 1 })}</Box>;
+  const half = { width: 0, flex: 1 }, both = pair && <Box style={{ ...row, ...wide }}>{exam(half)}{alert({ ...half, marginLeft: GAP })}</Box>;
+  const card = (key, height, inside) => <Box key={key} {...open(m.view, m.tab)} style={{ ...wide, height: height + GAP }}>{inside}</Box>;
+  const cards = pair ? [card('both', EXAM, both)] : [card('exam', EXAM, exam(wide)), m.alert && card('alert', ALERT, alert(wide))].filter(Boolean);
+  const gap = { marginTop: GAP };
   return (
-    <Box style={{ ...wide, height: 0, flex: 1, justifyContent: 'space-between' }}>
+    <Box style={{ ...wide, height: 0, flex: 1 }}>
       <Box style={{ ...k.card, ...row, ...wide, height: TABS, borderRadius: 19, padding: 3 }}>
         {tabs.map(([id, icon, label]) => {
           const sel = m.tab === id;
@@ -362,7 +376,7 @@ function Progress({ k, m, w, h }) {
           );
         })}
       </Box>
-      <Box style={{ ...row, ...wide }}>
+      <Box style={{ ...row, ...wide, ...gap }}>
         <k.Ring value={m.share} size={on.ring} icon />
         <Box style={{ width: 0, flex: 1, marginLeft: 14 }}>
           <k.T text={m.title} size={slim ? 16 : 19} weight={600} />
@@ -370,17 +384,17 @@ function Progress({ k, m, w, h }) {
           <k.Bar value={m.share} width={bar} height={10} />
         </Box>
       </Box>
-      {on.tiles && <Box style={{ ...row, ...wide }}>
+      {on.tiles && <Box style={{ ...row, ...wide, ...gap }}>
         {[['flame', c.fire, m.streak, 'Streak'], ['trophy', c.accent, `${m.fullSoFar}/${m.daysSoFar}`, slim ? 'Full' : 'Full days'], ['behind', m.behind ? c.warn : c.accent, m.behind, 'Behind'], ['star', c.star, m.ready, 'Ready']].map(([icon, color, value, label], i) =>
-          <Stat key={label} k={k} icon={icon} color={color} value={value} label={label} style={{ width: 0, flex: 1, height: TILES, ...(i ? { marginLeft: 8 } : {}) }} />)}
+          <Stat key={label} k={k} icon={icon} color={color} value={value} label={label} flat={on.tiles === FLAT} style={{ width: 0, flex: 1, height: on.tiles, ...(i ? { marginLeft: 8 } : {}) }} />)}
       </Box>}
-      {on.mix ? <Box style={{ ...wide, height: on.mix }}><Scroll k={k} m={m} items={items} line={LINE} height={on.mix} empty={empty} {...(m.tab === 'today' ? { before: cards } : { after: cards })}>{line}</Scroll></Box>
-        : <Box style={{ ...k.card, ...wide, padding: 4, height: height + PAD + LIST_HEAD }}>
+      {on.mix ? <Box style={{ ...wide, height: 0, flex: 1, ...gap }}><Scroll k={k} m={m} items={items} line={LINE} height={on.mix} empty={empty} {...(m.tab === 'today' ? { before: cards } : { after: cards })}>{line}</Scroll></Box>
+        : <Box style={{ ...k.card, ...wide, padding: 4, height: 0, flex: 1, ...gap }}>
           <ListHead k={k} icon={m.tab === 'overall' ? 'chart' : 'list'} text={{ past: 'Catch up', overall: 'By subject' }[m.tab] || 'Today’s tasks'} count={items.length > on.rows ? items.length : 0} />
-          <Scroll k={k} m={m} items={items} line={LINE} height={height} empty={empty}>{line}</Scroll>
+          <Box style={{ ...wide, height: 0, flex: 1 }}><Scroll k={k} m={m} items={items} line={LINE} height={height} empty={empty}>{line}</Scroll></Box>
         </Box>}
-      {!on.mix && <ExamLine k={k} m={m} height={EXAM} short={w < 290} />}
-      {!on.mix && m.alert && <Box style={{ ...k.card, ...row, ...wide, height: ALERT, paddingHorizontal: 12, borderColor: edge }}>{AlertInside({ k, m })}</Box>}
+      {!on.mix && <Box style={{ ...wide, ...gap }}>{both || exam(wide)}</Box>}
+      {!on.mix && m.alert && !pair && <Box style={{ ...wide, ...gap }}>{alert(wide)}</Box>}
     </Box>
   );
 }
@@ -399,9 +413,9 @@ function TopAndList({ k, m, h, top, topHeight, icon, title, count, line, list })
   return (
     <Box style={{ ...wide, height: 0, flex: 1 }}>
       <Box style={{ ...row, ...wide, height: topHeight }}>{top}</Box>
-      <Box style={{ ...k.card, ...wide, padding: 4, marginTop: GAP, height: room + LIST_HEAD + PAD }}>
+      <Box style={{ ...k.card, ...wide, padding: 4, marginTop: GAP, height: 0, flex: 1 }}>
         <ListHead k={k} icon={icon} text={title} count={count * line > room ? count : 0} />
-        {list(room)}
+        <Box style={{ ...wide, height: 0, flex: 1 }}>{list(room)}</Box>
       </Box>
     </Box>
   );
@@ -418,7 +432,7 @@ function CountdownView({ k, m, w, h }) {
       <k.T text={near ? near.name : m.noExam} size={w < 290 ? 15 : 17} weight={600} lines={size >= 80 ? 2 : 1} />
       {near && <k.T text={examSub(near)} size={12.5} color={k.c.mute} style={{ marginTop: 2 }} />}
       {near && <k.T text={near.review ? "Final review " + shortDate(near.review) : "No review scheduled"} size={12} color={k.c.mute} />}
-      {size >= 80 && near?.total > 0 && <Box style={{ marginTop: 8 }}><k.Bar value={(near.total - near.left) / near.total} width={Math.max(40, Math.floor(w - 28 - size - 14 - 4))} height={8} /></Box>}
+      {size >= 94 && near?.total > 0 && <Box style={{ marginTop: 8 }}><k.Bar value={(near.total - near.left) / near.total} width={Math.max(40, Math.floor(w - 28 - size - 14 - 4))} height={8} /></Box>}
     </Box>
   </Box>;
   if (others.length || !near) return <TopAndList k={k} m={m} h={h} top={top} topHeight={size} icon="exam" title="Next exams" count={others.length} line={TWO} list={height => <Exams k={k} m={m} items={others} height={height} />} />;
